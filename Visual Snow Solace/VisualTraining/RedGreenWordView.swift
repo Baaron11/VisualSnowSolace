@@ -100,6 +100,7 @@ private enum WordList {
 // MARK: - View
 
 struct RedGreenWordView: View {
+    @Environment(AppSettings.self) private var settings
     @AppStorage("redgreen.lensWarningShown") private var lensWarningShown: Bool = false
     @State private var displayedWords: [String] = []
     @State private var columnCount: Int = 4
@@ -111,6 +112,11 @@ struct RedGreenWordView: View {
             VStack(spacing: 16) {
                 // Controls
                 controlsBar
+
+                // Non-blocking calibration prompt
+                if !settings.anaglyphCalibrated {
+                    calibrationBanner
+                }
 
                 // Instructions panel
                 instructionsPanel
@@ -207,12 +213,43 @@ struct RedGreenWordView: View {
             .accessibilityLabel(instructionsExpanded ? "Collapse instructions" : "Expand instructions")
 
             if instructionsExpanded {
-                Text("Use red/green anaglyphic glasses (red lens on left eye, green on right — or as directed). With the glasses on, the red words will be visible to one eye and the green words to the other. Read each word aloud as you scan down the columns. Shuffle to practice with a new word order.")
+                Text(instructionsText)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
         }
         .padding(.horizontal)
+    }
+
+    private var instructionsText: String {
+        String(format: NSLocalizedString("redGreen.instructions", comment: "Exercise instructions; %1$@ = left-eye color name, %2$@ = right-eye color name"),
+               settings.leftEyeStoredColor.localizedName,
+               settings.rightEyeStoredColor.localizedName)
+    }
+
+    private var calibrationBanner: some View {
+        NavigationLink(destination: AnaglyphCalibrationView()) {
+            HStack(spacing: 12) {
+                Image(systemName: "slider.horizontal.3")
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(NSLocalizedString("redGreen.calibration.banner.title", comment: "Calibration banner title"))
+                        .font(.subheadline.bold())
+                    Text(NSLocalizedString("redGreen.calibration.banner.body", comment: "Calibration banner body"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
+            .padding(12)
+            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal)
+        .accessibilityLabel(NSLocalizedString("redGreen.calibration.banner.accessibility", comment: "Calibration banner accessibility"))
     }
 
     // MARK: - Word Grid
@@ -226,7 +263,7 @@ struct RedGreenWordView: View {
         return LazyVGrid(columns: columns, spacing: 4) {
             ForEach(Array(displayedWords.enumerated()), id: \.offset) { index, word in
                 let colIndex = index % columnCount
-                let color: Color = colIndex % 2 == 0 ? .red : .green
+                let color: Color = colIndex % 2 == 0 ? settings.leftEyeColor : settings.rightEyeColor
 
                 Text(word)
                     .font(.system(fontSize.textStyle, design: .default, weight: .bold))

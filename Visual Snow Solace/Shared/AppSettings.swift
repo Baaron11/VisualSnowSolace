@@ -97,16 +97,129 @@ class AppSettings {
         didSet { UserDefaults.standard.set(defaultBreathingPreset.rawValue, forKey: Keys.breathingPreset) }
     }
 
+    // MARK: Anaglyph glasses
+
+    /// Color for the "left" lens slot (before lens swap is applied).
+    var anaglyphLeftColor: StoredColor {
+        didSet {
+            Self.save(anaglyphLeftColor, forKey: Keys.anaglyphLeft)
+            if !isApplyingAnaglyphConfig { anaglyphPreset = .custom }
+        }
+    }
+
+    /// Color for the "right" lens slot (before lens swap is applied).
+    var anaglyphRightColor: StoredColor {
+        didSet {
+            Self.save(anaglyphRightColor, forKey: Keys.anaglyphRight)
+            if !isApplyingAnaglyphConfig { anaglyphPreset = .custom }
+        }
+    }
+
+    /// Selecting a non-custom preset sets both colors.
+    var anaglyphPreset: AnaglyphPreset {
+        didSet {
+            UserDefaults.standard.set(anaglyphPreset.rawValue, forKey: Keys.anaglyphPreset)
+            guard !isApplyingAnaglyphConfig, let colors = anaglyphPreset.colors else { return }
+            isApplyingAnaglyphConfig = true
+            anaglyphLeftColor = colors.left
+            anaglyphRightColor = colors.right
+            isApplyingAnaglyphConfig = false
+        }
+    }
+
+    /// True when the user wears the "left" lens on the right eye.
+    var anaglyphLensSwap: Bool {
+        didSet { UserDefaults.standard.set(anaglyphLensSwap, forKey: Keys.anaglyphSwap) }
+    }
+
+    var anaglyphCalibrated: Bool {
+        didSet { UserDefaults.standard.set(anaglyphCalibrated, forKey: Keys.anaglyphCalibrated) }
+    }
+
+    var anaglyphBackground: AnaglyphBackground {
+        didSet { UserDefaults.standard.set(anaglyphBackground.rawValue, forKey: Keys.anaglyphBackground) }
+    }
+
+    @ObservationIgnored private var isApplyingAnaglyphConfig = false
+
+    /// Stored color of whichever slot is assigned to the left eye.
+    var leftEyeStoredColor: StoredColor {
+        get { anaglyphLensSwap ? anaglyphRightColor : anaglyphLeftColor }
+        set { if anaglyphLensSwap { anaglyphRightColor = newValue } else { anaglyphLeftColor = newValue } }
+    }
+
+    /// Stored color of whichever slot is assigned to the right eye.
+    var rightEyeStoredColor: StoredColor {
+        get { anaglyphLensSwap ? anaglyphLeftColor : anaglyphRightColor }
+        set { if anaglyphLensSwap { anaglyphLeftColor = newValue } else { anaglyphRightColor = newValue } }
+    }
+
+    /// Color meant for the left eye, honoring the lens swap.
+    var leftEyeColor: Color { leftEyeStoredColor.color }
+
+    /// Color meant for the right eye, honoring the lens swap.
+    var rightEyeColor: Color { rightEyeStoredColor.color }
+
+    var anaglyphPalette: AnaglyphPalette { AnaglyphPalette(settings: self) }
+
+    /// Snapshot of the anaglyph settings as an editable draft.
+    var anaglyphConfig: AnaglyphConfig {
+        AnaglyphConfig(preset: anaglyphPreset,
+                       leftColor: anaglyphLeftColor,
+                       rightColor: anaglyphRightColor,
+                       lensSwap: anaglyphLensSwap,
+                       background: anaglyphBackground)
+    }
+
+    /// Writes a draft back without letting the preset overwrite its colors.
+    func applyAnaglyphConfig(_ config: AnaglyphConfig) {
+        isApplyingAnaglyphConfig = true
+        anaglyphLeftColor = config.leftColor
+        anaglyphRightColor = config.rightColor
+        anaglyphLensSwap = config.lensSwap
+        anaglyphBackground = config.background
+        anaglyphPreset = config.preset
+        isApplyingAnaglyphConfig = false
+    }
+
+    func resetAnaglyphDefaults() {
+        applyAnaglyphConfig(.defaults)
+        anaglyphCalibrated = false
+    }
+
+    private static func save(_ color: StoredColor, forKey key: String) {
+        if let data = try? JSONEncoder().encode(color) {
+            UserDefaults.standard.set(data, forKey: key)
+        }
+    }
+
+    private static func load(forKey key: String) -> StoredColor? {
+        guard let data = UserDefaults.standard.data(forKey: key) else { return nil }
+        return try? JSONDecoder().decode(StoredColor.self, from: data)
+    }
+
     init() {
         let defaults = UserDefaults.standard
         self.appearance = AppearanceMode(rawValue: defaults.string(forKey: Keys.appearance) ?? "") ?? .system
         self.reduceMotionOverride = defaults.bool(forKey: Keys.reduceMotion)
         self.defaultBreathingPreset = BreathingPreset(rawValue: defaults.string(forKey: Keys.breathingPreset) ?? "") ?? .box
+        self.anaglyphLeftColor = Self.load(forKey: Keys.anaglyphLeft) ?? .red
+        self.anaglyphRightColor = Self.load(forKey: Keys.anaglyphRight) ?? .green
+        self.anaglyphPreset = AnaglyphPreset(rawValue: defaults.string(forKey: Keys.anaglyphPreset) ?? "") ?? .redGreen
+        self.anaglyphLensSwap = defaults.bool(forKey: Keys.anaglyphSwap)
+        self.anaglyphCalibrated = defaults.bool(forKey: Keys.anaglyphCalibrated)
+        self.anaglyphBackground = AnaglyphBackground(rawValue: defaults.string(forKey: Keys.anaglyphBackground) ?? "") ?? .black
     }
 
     private enum Keys {
         static let appearance = "appSettings.appearance"
         static let reduceMotion = "appSettings.reduceMotionOverride"
         static let breathingPreset = "appSettings.defaultBreathingPreset"
+        static let anaglyphLeft = "appSettings.anaglyphLeftColor"
+        static let anaglyphRight = "appSettings.anaglyphRightColor"
+        static let anaglyphPreset = "appSettings.anaglyphPreset"
+        static let anaglyphSwap = "appSettings.anaglyphLensSwap"
+        static let anaglyphCalibrated = "appSettings.anaglyphCalibrated"
+        static let anaglyphBackground = "appSettings.anaglyphBackground"
     }
 }
