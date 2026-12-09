@@ -4,8 +4,9 @@
 // Step-by-step anaglyph glasses calibration. The user picks a preset and lens
 // orientation, then tunes each eye's color until it vanishes through the
 // opposite lens (crosstalk / "ghost" cancellation), and finally verifies the
-// result with overlapping shapes. Edits are held in a draft and only saved
-// to AppSettings when verification succeeds.
+// result with overlapping shapes, and finally balances per-eye brightness.
+// The draft always starts from the user's saved configuration and is only
+// written back to AppSettings when the last step is saved.
 
 import SwiftUI
 
@@ -14,16 +15,19 @@ struct AnaglyphCalibrationView: View {
     @Environment(\.dismiss) private var dismiss
 
     private enum Step: Int {
-        case setup, leftColor, rightColor, verify, done
+        case setup, leftColor, rightColor, verify, balance, done
     }
 
-    private let totalSteps = 4
+    private let totalSteps = 5
 
     @State private var config = AnaglyphConfig.defaults
     @State private var step: Step = .setup
     /// 0 = asking about the left eye, 1 = asking about the right eye.
     @State private var verifyPhase = 0
     @State private var loaded = false
+
+    /// Text color that stays readable on whatever background the user picked.
+    private var foreground: Color { config.background.isLight ? .black : .white }
 
     var body: some View {
         ZStack {
@@ -34,7 +38,7 @@ struct AnaglyphCalibrationView: View {
                     Text(String(format: NSLocalizedString("anaglyphCal.stepProgress", comment: "Step progress, e.g. Step 1 of 4"),
                                 step.rawValue + 1, totalSteps))
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.7))
+                        .foregroundStyle(foreground.opacity(0.7))
                 }
 
                 ScrollView {
@@ -44,6 +48,7 @@ struct AnaglyphCalibrationView: View {
                         case .leftColor: colorStep(isLeft: true)
                         case .rightColor: colorStep(isLeft: false)
                         case .verify: verifyStep
+                        case .balance: balanceStep
                         case .done: doneStep
                         }
                     }
@@ -54,25 +59,38 @@ struct AnaglyphCalibrationView: View {
             }
             .padding(.vertical)
         }
-        .foregroundStyle(.white)
-        .preferredColorScheme(.dark)
+        .foregroundStyle(foreground)
+        .preferredColorScheme(config.background.isLight ? .light : .dark)
         .navigationTitle(NSLocalizedString("anaglyphCal.title", comment: "Calibration screen title"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button(NSLocalizedString("anaglyphCal.reset", comment: "Reset to defaults button")) {
-                    settings.resetAnaglyphDefaults()
-                    config = .defaults
-                    verifyPhase = 0
-                    step = .setup
+                Menu {
+                    Button(NSLocalizedString("anaglyphCal.startOver", comment: "Start over from preset")) {
+                        startOver()
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                        .accessibilityLabel(NSLocalizedString("anaglyphCal.menu.accessibility", comment: "More options"))
                 }
             }
         }
         .onAppear {
+            // Always begin from what the user has saved, never from defaults.
             guard !loaded else { return }
             config = settings.anaglyphConfig
             loaded = true
         }
+    }
+
+    /// Clean restart: keeps only the chosen preset (or red/green when custom).
+    /// Saved settings are untouched until the final step is saved.
+    private func startOver() {
+        var fresh = AnaglyphConfig.defaults
+        fresh.apply(preset: config.preset == .custom ? .redGreen : config.preset)
+        config = fresh
+        verifyPhase = 0
+        step = .setup
     }
 
     // MARK: - Step 1: Setup
@@ -101,19 +119,17 @@ struct AnaglyphCalibrationView: View {
                 .pickerStyle(.segmented)
             }
 
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
                 Text(NSLocalizedString("anaglyphCal.setup.background", comment: "Background picker label"))
                     .font(.subheadline)
-                Picker(NSLocalizedString("anaglyphCal.setup.background", comment: "Background picker label"),
-                       selection: $config.background) {
-                    ForEach(AnaglyphBackground.allCases) { bg in
-                        Text(bg.localizedName).tag(bg)
-                    }
+                AnaglyphBackgroundPresets(color: $config.background)
+                DisclosureGroup(NSLocalizedString("anaglyphBackground.custom", comment: "Custom background color")) {
+                    AnaglyphColorEditor(color: $config.background, swatchHeight: 60)
+                        .padding(.top, 8)
                 }
-                .pickerStyle(.segmented)
                 Text(NSLocalizedString("anaglyphCal.setup.background.note", comment: "Why a dimmer background helps"))
                     .font(.caption)
-                    .foregroundStyle(.white.opacity(0.7))
+                    .foregroundStyle(foreground.opacity(0.7))
             }
 
             Text(NSLocalizedString("anaglyphCal.setup.preview", comment: "Preview label"))
@@ -144,12 +160,7 @@ struct AnaglyphCalibrationView: View {
             Text(NSLocalizedString(instructionKey, comment: "Color step instruction"))
                 .font(.body)
 
-            RoundedRectangle(cornerRadius: 16)
-                .fill(binding.wrappedValue.color)
-                .frame(height: 220)
-                .accessibilityLabel(NSLocalizedString("anaglyphCal.patch.accessibility", comment: "Color patch accessibility"))
-
-            AnaglyphColorAdjuster(color: binding)
+            AnaglyphColorEditor(color: binding, swatchHeight: 200)
                 .id(isLeft)
         }
     }
@@ -179,12 +190,40 @@ struct AnaglyphCalibrationView: View {
                     if verifyPhase == 0 {
                         verifyPhase = 1
                     } else {
-                        finish()
+                        step = .balance
                     }
                 }
                 .buttonStyle(.borderedProminent)
             }
             .controlSize(.large)
+        }
+    }
+
+    // MARK: - Step 5: Balance
+
+    private var balanceStep: some View {
+        let palette = AnaglyphPalette(config: config)
+        return VStack(spacing: 16) {
+            Text(NSLocalizedString("anaglyphCal.balance.title", comment: "Balance step title"))
+                .font(.title3.bold())
+            Text(NSLocalizedString("anaglyphCal.balance.instruction", comment: "Balance step instruction"))
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            HStack(spacing: 24) {
+                VStack(spacing: 6) {
+                    RoundedRectangle(cornerRadius: 12).fill(palette.left).frame(width: 120, height: 120)
+                    Text(NSLocalizedString("anaglyphCal.balance.leftShape", comment: "Left-eye shape caption"))
+                        .font(.caption)
+                }
+                VStack(spacing: 6) {
+                    RoundedRectangle(cornerRadius: 12).fill(palette.right).frame(width: 120, height: 120)
+                    Text(NSLocalizedString("anaglyphCal.balance.rightShape", comment: "Right-eye shape caption"))
+                        .font(.caption)
+                }
+            }
+            .accessibilityHidden(true)
+
+            AnaglyphBalanceControl(balance: $config.balance)
         }
     }
 
@@ -197,7 +236,7 @@ struct AnaglyphCalibrationView: View {
                 .font(.title3.bold())
             Text(NSLocalizedString("anaglyphCal.done.body", comment: "Calibration saved body"))
                 .multilineTextAlignment(.center)
-                .foregroundStyle(.white.opacity(0.8))
+                .foregroundStyle(foreground.opacity(0.8))
         }
         .padding(.top, 40)
     }
@@ -206,13 +245,14 @@ struct AnaglyphCalibrationView: View {
 
     /// Left-eye circle overlapping a right-eye square.
     private var shapesPreview: some View {
-        ZStack {
+        let palette = AnaglyphPalette(config: config)
+        return ZStack {
             Rectangle()
-                .fill(config.rightEyeColor.color)
+                .fill(palette.right)
                 .frame(width: 130, height: 130)
                 .offset(x: 35)
             Circle()
-                .fill(config.leftEyeColor.color)
+                .fill(palette.left)
                 .frame(width: 130, height: 130)
                 .offset(x: -35)
         }
@@ -243,6 +283,14 @@ struct AnaglyphCalibrationView: View {
             case .verify:
                 Button(NSLocalizedString("anaglyphCal.back", comment: "Back")) { step = .rightColor }
                     .buttonStyle(.bordered)
+            case .balance:
+                Button(NSLocalizedString("anaglyphCal.back", comment: "Back")) {
+                    verifyPhase = 0
+                    step = .verify
+                }
+                .buttonStyle(.bordered)
+                Button(NSLocalizedString("anaglyphCal.save", comment: "Save")) { finish() }
+                    .buttonStyle(.borderedProminent)
             case .done:
                 Button(NSLocalizedString("anaglyphCal.done", comment: "Done")) { dismiss() }
                     .buttonStyle(.borderedProminent)
@@ -256,65 +304,5 @@ struct AnaglyphCalibrationView: View {
         settings.applyAnaglyphConfig(config)
         settings.anaglyphCalibrated = true
         step = .done
-    }
-}
-
-// MARK: - Color adjuster
-
-/// Hue + brightness sliders with an RGB fine-tune disclosure group. HSB values
-/// are kept locally so hue survives when brightness passes through zero.
-private struct AnaglyphColorAdjuster: View {
-    @Binding var color: StoredColor
-    @State private var hue: Double
-    @State private var saturation: Double
-    @State private var brightness: Double
-
-    init(color: Binding<StoredColor>) {
-        _color = color
-        let hsb = color.wrappedValue.hsb
-        _hue = State(initialValue: hsb.h)
-        _saturation = State(initialValue: hsb.s)
-        _brightness = State(initialValue: hsb.b)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            sliderRow(NSLocalizedString("anaglyphCal.hue", comment: "Hue slider"),
-                      value: Binding(get: { hue }, set: { hue = $0; commitHSB() }))
-            sliderRow(NSLocalizedString("anaglyphCal.brightness", comment: "Brightness slider"),
-                      value: Binding(get: { brightness }, set: { brightness = $0; commitHSB() }))
-
-            DisclosureGroup(NSLocalizedString("anaglyphCal.fineTune", comment: "Fine-tune RGB disclosure")) {
-                VStack(spacing: 8) {
-                    sliderRow(NSLocalizedString("anaglyphCal.red", comment: "Red slider"),
-                              value: Binding(get: { color.r }, set: { color.r = $0; syncHSB() }))
-                    sliderRow(NSLocalizedString("anaglyphCal.green", comment: "Green slider"),
-                              value: Binding(get: { color.g }, set: { color.g = $0; syncHSB() }))
-                    sliderRow(NSLocalizedString("anaglyphCal.blue", comment: "Blue slider"),
-                              value: Binding(get: { color.b }, set: { color.b = $0; syncHSB() }))
-                }
-                .padding(.top, 8)
-            }
-        }
-    }
-
-    private func sliderRow(_ title: String, value: Binding<Double>) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(.subheadline)
-            Slider(value: value, in: 0...1)
-                .accessibilityLabel(title)
-        }
-    }
-
-    private func commitHSB() {
-        color = StoredColor(hue: hue, saturation: saturation, brightness: brightness)
-    }
-
-    private func syncHSB() {
-        let hsb = color.hsb
-        // Keep the last hue when it is undefined (gray / black).
-        if hsb.s > 0.001 && hsb.b > 0.001 { hue = hsb.h }
-        saturation = hsb.s
-        brightness = hsb.b
     }
 }

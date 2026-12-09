@@ -106,6 +106,9 @@ struct RedGreenWordView: View {
     @State private var columnCount: Int = 4
     @State private var fontSize: RedGreenFontSize = .medium
     @State private var instructionsExpanded: Bool = false
+    @State private var showQuickAdjust = false
+    @State private var openCalibrationAfterDismiss = false
+    @State private var showCalibration = false
 
     var body: some View {
         ScrollView {
@@ -113,8 +116,10 @@ struct RedGreenWordView: View {
                 // Controls
                 controlsBar
 
-                // Non-blocking calibration prompt
-                if !settings.anaglyphCalibrated {
+                // Non-blocking calibration prompt, or a quick way to re-adjust
+                if settings.anaglyphCalibrated {
+                    adjustLink
+                } else {
                     calibrationBanner
                 }
 
@@ -127,9 +132,33 @@ struct RedGreenWordView: View {
                 DisclaimerFooter()
             }
             .padding(.vertical)
+            .sheet(isPresented: $showQuickAdjust, onDismiss: {
+                if openCalibrationAfterDismiss {
+                    openCalibrationAfterDismiss = false
+                    showCalibration = true
+                }
+            }) {
+                AnaglyphQuickAdjustSheet {
+                    openCalibrationAfterDismiss = true
+                    showQuickAdjust = false
+                }
+            }
         }
         .navigationTitle("Red/Green Word Training")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    showQuickAdjust = true
+                } label: {
+                    Image(systemName: "eyeglasses")
+                }
+                .accessibilityLabel(NSLocalizedString("redGreen.adjust.link", comment: "Adjust glasses colors"))
+            }
+        }
+        .navigationDestination(isPresented: $showCalibration) {
+            AnaglyphCalibrationView()
+        }
         .onAppear {
             displayedWords = WordList.dolch.shuffled()
         }
@@ -227,6 +256,17 @@ struct RedGreenWordView: View {
                settings.rightEyeStoredColor.localizedName)
     }
 
+    private var adjustLink: some View {
+        Button {
+            showQuickAdjust = true
+        } label: {
+            Label(NSLocalizedString("redGreen.adjust.link", comment: "Adjust glasses colors"), systemImage: "eyeglasses")
+                .font(.footnote)
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .padding(.horizontal)
+    }
+
     private var calibrationBanner: some View {
         NavigationLink(destination: AnaglyphCalibrationView()) {
             HStack(spacing: 12) {
@@ -259,11 +299,13 @@ struct RedGreenWordView: View {
             repeating: GridItem(.flexible(), spacing: 8),
             count: columnCount
         )
+        // Balanced per-eye colors (lens swap and brightness balance applied).
+        let palette = settings.anaglyphPalette
 
         return LazyVGrid(columns: columns, spacing: 4) {
             ForEach(Array(displayedWords.enumerated()), id: \.offset) { index, word in
                 let colIndex = index % columnCount
-                let color: Color = colIndex % 2 == 0 ? settings.leftEyeColor : settings.rightEyeColor
+                let color: Color = colIndex % 2 == 0 ? palette.left : palette.right
 
                 Text(word)
                     .font(.system(fontSize.textStyle, design: .default, weight: .bold))

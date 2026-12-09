@@ -8,6 +8,8 @@ import SwiftUI
 
 struct SettingsView: View {
     @Environment(AppSettings.self) private var settings
+    @State private var showResetConfirmation = false
+    @State private var showSaveProfile = false
 
     var body: some View {
         @Bindable var settings = settings
@@ -53,21 +55,71 @@ struct SettingsView: View {
 
                 Toggle(NSLocalizedString("settings.anaglyph.swap", comment: "Swap lens orientation toggle"), isOn: $settings.anaglyphLensSwap)
 
-                ColorPicker(NSLocalizedString("settings.anaglyph.leftColor", comment: "Left-eye color picker label"),
-                            selection: Binding(get: { settings.leftEyeStoredColor.color },
-                                               set: { settings.leftEyeStoredColor = StoredColor($0) }),
-                            supportsOpacity: false)
+                NavigationLink {
+                    AnaglyphColorEditorScreen(title: NSLocalizedString("settings.anaglyph.leftColor", comment: "Left-eye color picker label"),
+                                              color: Binding(get: { settings.leftEyeStoredColor },
+                                                             set: { settings.leftEyeStoredColor = $0 }))
+                } label: {
+                    AnaglyphColorSummaryRow(title: NSLocalizedString("settings.anaglyph.leftColor", comment: "Left-eye color picker label"),
+                                            color: settings.leftEyeStoredColor)
+                }
 
-                ColorPicker(NSLocalizedString("settings.anaglyph.rightColor", comment: "Right-eye color picker label"),
-                            selection: Binding(get: { settings.rightEyeStoredColor.color },
-                                               set: { settings.rightEyeStoredColor = StoredColor($0) }),
-                            supportsOpacity: false)
+                NavigationLink {
+                    AnaglyphColorEditorScreen(title: NSLocalizedString("settings.anaglyph.rightColor", comment: "Right-eye color picker label"),
+                                              color: Binding(get: { settings.rightEyeStoredColor },
+                                                             set: { settings.rightEyeStoredColor = $0 }))
+                } label: {
+                    AnaglyphColorSummaryRow(title: NSLocalizedString("settings.anaglyph.rightColor", comment: "Right-eye color picker label"),
+                                            color: settings.rightEyeStoredColor)
+                }
+
+                NavigationLink {
+                    AnaglyphColorEditorScreen(title: NSLocalizedString("settings.anaglyph.background", comment: "Background color row label"),
+                                              color: $settings.anaglyphBackground,
+                                              showsBackgroundPresets: true)
+                } label: {
+                    AnaglyphColorSummaryRow(title: NSLocalizedString("settings.anaglyph.background", comment: "Background color row label"),
+                                            color: settings.anaglyphBackground)
+                }
+
+                AnaglyphBalanceControl(balance: $settings.anaglyphBalance)
 
                 NavigationLink(destination: AnaglyphCalibrationView()) {
                     LabeledContent(NSLocalizedString("settings.anaglyph.calibrate", comment: "Calibrate glasses link"),
                                    value: NSLocalizedString(settings.anaglyphCalibrated ? "settings.anaglyph.calibrated" : "settings.anaglyph.notCalibrated",
                                                             comment: "Calibration status"))
                 }
+
+                Button(NSLocalizedString("settings.anaglyph.reset", comment: "Reset glasses settings to defaults"), role: .destructive) {
+                    showResetConfirmation = true
+                }
+            }
+
+            // Saved glasses profiles
+            Section {
+                ForEach(settings.anaglyphProfiles) { profile in
+                    Button {
+                        settings.applyAnaglyphProfile(profile)
+                    } label: {
+                        HStack {
+                            Text(profile.name).foregroundStyle(.primary)
+                            Spacer()
+                            if profile.matches(settings.anaglyphConfig) {
+                                Image(systemName: "checkmark").foregroundStyle(.tint)
+                            }
+                        }
+                    }
+                }
+                .onDelete { settings.deleteAnaglyphProfiles(at: $0) }
+
+                Button(NSLocalizedString("anaglyphProfile.save", comment: "Save current glasses as a profile")) {
+                    showSaveProfile = true
+                }
+            } header: {
+                Text(NSLocalizedString("anaglyphProfile.section", comment: "Saved profiles section header"))
+            } footer: {
+                Text(NSLocalizedString(settings.anaglyphProfiles.isEmpty ? "anaglyphProfile.none" : "anaglyphProfile.footer",
+                                       comment: "Saved profiles footer"))
             }
 
             // About section
@@ -81,6 +133,16 @@ struct SettingsView: View {
             }
         }
         .navigationTitle(NSLocalizedString("settings.title", comment: "Settings navigation title"))
+        .anaglyphSaveProfileAlert(isPresented: $showSaveProfile)
+        .confirmationDialog(NSLocalizedString("settings.anaglyph.reset.confirmTitle", comment: "Reset confirmation title"),
+                            isPresented: $showResetConfirmation, titleVisibility: .visible) {
+            Button(NSLocalizedString("settings.anaglyph.reset", comment: "Reset glasses settings to defaults"), role: .destructive) {
+                settings.resetAnaglyphDefaults()
+            }
+            Button(NSLocalizedString("anaglyph.cancel", comment: "Cancel"), role: .cancel) {}
+        } message: {
+            Text(NSLocalizedString("settings.anaglyph.reset.confirmMessage", comment: "Reset confirmation message"))
+        }
     }
 
     private var appVersion: String {

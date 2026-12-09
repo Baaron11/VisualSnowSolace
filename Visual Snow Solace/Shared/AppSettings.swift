@@ -136,8 +136,28 @@ class AppSettings {
         didSet { UserDefaults.standard.set(anaglyphCalibrated, forKey: Keys.anaglyphCalibrated) }
     }
 
-    var anaglyphBackground: AnaglyphBackground {
-        didSet { UserDefaults.standard.set(anaglyphBackground.rawValue, forKey: Keys.anaglyphBackground) }
+    /// Exercise background color (migrated from the old black / dark gray choice).
+    var anaglyphBackground: StoredColor {
+        didSet { Self.save(anaglyphBackground, forKey: Keys.anaglyphBackgroundColor) }
+    }
+
+    /// -1...1. Negative dims the left eye's color, positive dims the right's.
+    var anaglyphBalance: Double {
+        didSet {
+            let clamped = min(max(anaglyphBalance, -1), 1)
+            // Reassigning inside didSet does not re-trigger it.
+            if clamped != anaglyphBalance { anaglyphBalance = clamped }
+            UserDefaults.standard.set(clamped, forKey: Keys.anaglyphBalance)
+        }
+    }
+
+    /// Saved glasses profiles, persisted as a JSON array.
+    var anaglyphProfiles: [AnaglyphProfile] {
+        didSet {
+            if let data = try? JSONEncoder().encode(anaglyphProfiles) {
+                UserDefaults.standard.set(data, forKey: Keys.anaglyphProfiles)
+            }
+        }
     }
 
     @ObservationIgnored private var isApplyingAnaglyphConfig = false
@@ -154,10 +174,11 @@ class AppSettings {
         set { if anaglyphLensSwap { anaglyphLeftColor = newValue } else { anaglyphRightColor = newValue } }
     }
 
-    /// Color meant for the left eye, honoring the lens swap.
+    /// Raw (unbalanced) color meant for the left eye, honoring the lens swap.
+    /// Exercises should use `anaglyphPalette`, which also applies the balance.
     var leftEyeColor: Color { leftEyeStoredColor.color }
 
-    /// Color meant for the right eye, honoring the lens swap.
+    /// Raw (unbalanced) color meant for the right eye, honoring the lens swap.
     var rightEyeColor: Color { rightEyeStoredColor.color }
 
     var anaglyphPalette: AnaglyphPalette { AnaglyphPalette(settings: self) }
@@ -168,7 +189,8 @@ class AppSettings {
                        leftColor: anaglyphLeftColor,
                        rightColor: anaglyphRightColor,
                        lensSwap: anaglyphLensSwap,
-                       background: anaglyphBackground)
+                       background: anaglyphBackground,
+                       balance: anaglyphBalance)
     }
 
     /// Writes a draft back without letting the preset overwrite its colors.
@@ -178,6 +200,7 @@ class AppSettings {
         anaglyphRightColor = config.rightColor
         anaglyphLensSwap = config.lensSwap
         anaglyphBackground = config.background
+        anaglyphBalance = config.balance
         anaglyphPreset = config.preset
         isApplyingAnaglyphConfig = false
     }
@@ -185,6 +208,32 @@ class AppSettings {
     func resetAnaglyphDefaults() {
         applyAnaglyphConfig(.defaults)
         anaglyphCalibrated = false
+    }
+
+    /// Saves `config` as a named profile; a profile with the same name
+    /// (case-insensitive) is overwritten instead of duplicated.
+    func saveAnaglyphProfile(named name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalName = trimmed.isEmpty
+            ? String(format: NSLocalizedString("anaglyphProfile.defaultName", comment: "Default profile name, %d = number"),
+                     anaglyphProfiles.count + 1)
+            : trimmed
+        var profile = AnaglyphProfile(name: finalName, config: anaglyphConfig, calibrated: anaglyphCalibrated)
+        if let index = anaglyphProfiles.firstIndex(where: { $0.name.caseInsensitiveCompare(finalName) == .orderedSame }) {
+            profile.id = anaglyphProfiles[index].id
+            anaglyphProfiles[index] = profile
+        } else {
+            anaglyphProfiles.append(profile)
+        }
+    }
+
+    func applyAnaglyphProfile(_ profile: AnaglyphProfile) {
+        applyAnaglyphConfig(profile.config)
+        anaglyphCalibrated = profile.calibrated
+    }
+
+    func deleteAnaglyphProfiles(at offsets: IndexSet) {
+        anaglyphProfiles.remove(atOffsets: offsets)
     }
 
     private static func save(_ color: StoredColor, forKey key: String) {
@@ -208,7 +257,22 @@ class AppSettings {
         self.anaglyphPreset = AnaglyphPreset(rawValue: defaults.string(forKey: Keys.anaglyphPreset) ?? "") ?? .redGreen
         self.anaglyphLensSwap = defaults.bool(forKey: Keys.anaglyphSwap)
         self.anaglyphCalibrated = defaults.bool(forKey: Keys.anaglyphCalibrated)
-        self.anaglyphBackground = AnaglyphBackground(rawValue: defaults.string(forKey: Keys.anaglyphBackground) ?? "") ?? .black
+        self.anaglyphBalance = min(max(defaults.double(forKey: Keys.anaglyphBalance), -1), 1)
+        if let data = defaults.data(forKey: Keys.anaglyphProfiles),
+           let profiles = try? JSONDecoder().decode([AnaglyphProfile].self, from: data) {
+            self.anaglyphProfiles = profiles
+        } else {
+            self.anaglyphProfiles = []
+        }
+        // Background: prefer the new StoredColor; otherwise migrate the legacy
+        // "black" / "darkGray" string so existing users keep their choice.
+        if let color = Self.load(forKey: Keys.anaglyphBackgroundColor) {
+            self.anaglyphBackground = color
+        } else {
+            let legacy = LegacyAnaglyphBackground(rawValue: defaults.string(forKey: Keys.anaglyphBackgroundLegacy) ?? "") ?? .black
+            self.anaglyphBackground = legacy.storedColor
+            Self.save(legacy.storedColor, forKey: Keys.anaglyphBackgroundColor)
+        }
     }
 
     private enum Keys {
@@ -220,6 +284,10 @@ class AppSettings {
         static let anaglyphPreset = "appSettings.anaglyphPreset"
         static let anaglyphSwap = "appSettings.anaglyphLensSwap"
         static let anaglyphCalibrated = "appSettings.anaglyphCalibrated"
-        static let anaglyphBackground = "appSettings.anaglyphBackground"
+        /// Legacy string value ("black" / "darkGray"); read once for migration only.
+        static let anaglyphBackgroundLegacy = "appSettings.anaglyphBackground"
+        static let anaglyphBackgroundColor = "appSettings.anaglyphBackgroundColor"
+        static let anaglyphBalance = "appSettings.anaglyphBalance"
+        static let anaglyphProfiles = "appSettings.anaglyphProfiles"
     }
 }
