@@ -43,6 +43,33 @@ struct SettingsView: View {
                 .accessibilityLabel(NSLocalizedString("settings.breathing.defaultPreset.accessibility", comment: "Default Preset picker accessibility"))
             }
 
+            // Anaglyph glasses section
+            Section(NSLocalizedString("settings.anaglyph", comment: "Anaglyph Glasses section header")) {
+                Picker(NSLocalizedString("settings.anaglyph.preset", comment: "Anaglyph preset picker label"), selection: $settings.anaglyphPreset) {
+                    ForEach(AnaglyphPreset.allCases) { preset in
+                        Text(preset.localizedName).tag(preset)
+                    }
+                }
+
+                Toggle(NSLocalizedString("settings.anaglyph.swap", comment: "Swap lens orientation toggle"), isOn: $settings.anaglyphLensSwap)
+
+                ColorPicker(NSLocalizedString("settings.anaglyph.leftColor", comment: "Left-eye color picker label"),
+                            selection: Binding(get: { settings.leftEyeStoredColor.color },
+                                               set: { settings.leftEyeStoredColor = StoredColor($0) }),
+                            supportsOpacity: false)
+
+                ColorPicker(NSLocalizedString("settings.anaglyph.rightColor", comment: "Right-eye color picker label"),
+                            selection: Binding(get: { settings.rightEyeStoredColor.color },
+                                               set: { settings.rightEyeStoredColor = StoredColor($0) }),
+                            supportsOpacity: false)
+
+                NavigationLink(destination: AnaglyphCalibrationView()) {
+                    LabeledContent(NSLocalizedString("settings.anaglyph.calibrate", comment: "Calibrate glasses link"),
+                                   value: NSLocalizedString(settings.anaglyphCalibrated ? "settings.anaglyph.calibrated" : "settings.anaglyph.notCalibrated",
+                                                            comment: "Calibration status"))
+                }
+            }
+
             // About section
             Section(NSLocalizedString("settings.about", comment: "About section header")) {
                 LabeledContent(NSLocalizedString("settings.about.version", comment: "Version label"), value: appVersion)
