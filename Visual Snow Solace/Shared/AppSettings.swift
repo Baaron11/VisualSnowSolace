@@ -160,6 +160,29 @@ class AppSettings {
         }
     }
 
+    // MARK: Eye Lab
+
+    /// Credit-card physical-scale calibrations: points per millimetre keyed by
+    /// `ScreenGeometry.screenKey` (e.g. "393x852"). Keyed per screen because a
+    /// foldable has two displays with different densities.
+    var eyeLabPointsPerMMByScreen: [String: Double] {
+        didSet { UserDefaults.standard.set(eyeLabPointsPerMMByScreen, forKey: Keys.eyeLabPointsPerMM) }
+    }
+
+    /// Mirrors the horizontal axis of projected gaze, for devices whose
+    /// camera axes turn out to be mirrored.
+    var eyeLabFlipHorizontal: Bool {
+        didSet { UserDefaults.standard.set(eyeLabFlipHorizontal, forKey: Keys.eyeLabFlipHorizontal) }
+    }
+
+    func eyeLabPointsPerMM(forScreenKey key: String) -> Double? {
+        eyeLabPointsPerMMByScreen[key]
+    }
+
+    func setEyeLabPointsPerMM(_ value: Double?, forScreenKey key: String) {
+        eyeLabPointsPerMMByScreen[key] = value
+    }
+
     @ObservationIgnored private var isApplyingAnaglyphConfig = false
 
     /// Stored color of whichever slot is assigned to the left eye.
@@ -258,6 +281,8 @@ class AppSettings {
         self.anaglyphLensSwap = defaults.bool(forKey: Keys.anaglyphSwap)
         self.anaglyphCalibrated = defaults.bool(forKey: Keys.anaglyphCalibrated)
         self.anaglyphBalance = min(max(defaults.double(forKey: Keys.anaglyphBalance), -1), 1)
+        self.eyeLabPointsPerMMByScreen = (defaults.dictionary(forKey: Keys.eyeLabPointsPerMM) as? [String: Double]) ?? [:]
+        self.eyeLabFlipHorizontal = defaults.bool(forKey: Keys.eyeLabFlipHorizontal)
         if let data = defaults.data(forKey: Keys.anaglyphProfiles),
            let profiles = try? JSONDecoder().decode([AnaglyphProfile].self, from: data) {
             self.anaglyphProfiles = profiles
@@ -289,5 +314,7 @@ class AppSettings {
         static let anaglyphBackgroundColor = "appSettings.anaglyphBackgroundColor"
         static let anaglyphBalance = "appSettings.anaglyphBalance"
         static let anaglyphProfiles = "appSettings.anaglyphProfiles"
+        static let eyeLabPointsPerMM = "appSettings.eyeLabPointsPerMMByScreen"
+        static let eyeLabFlipHorizontal = "appSettings.eyeLabFlipHorizontal"
     }
 }
