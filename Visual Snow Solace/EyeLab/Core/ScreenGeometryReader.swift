@@ -26,10 +26,17 @@ enum ScreenGeometryReader {
         currentWindow?.safeAreaInsets ?? .zero
     }
 
-    /// Builds the geometry for the current window.
-    /// - Parameter calibrations: user credit-card calibrations, points per
+    /// Builds the geometry for the current window with only scale
+    /// calibrations known (no mounting rotation, no user camera position).
+    /// - Parameter calibrations: user scale calibrations, points per
     ///   millimetre keyed by `ScreenGeometry.screenKey`.
     static func current(calibrations: [String: Double]) -> ScreenGeometry? {
+        current(setup: ScreenSetupValues(pointsPerMMByScreen: calibrations))
+    }
+
+    /// Builds the geometry for the current window, applying everything the
+    /// user stored for this screen in Screen setup.
+    static func current(setup: ScreenSetupValues) -> ScreenGeometry? {
         guard let scene = currentScene else { return nil }
         let bounds = (scene.keyWindow ?? scene.windows.first)?.bounds ?? scene.screen.bounds
         let width = Double(bounds.width)
@@ -43,15 +50,18 @@ enum ScreenGeometryReader {
 
         let scale = PhysicalScale.resolve(modelIdentifier: modelIdentifier,
                                           nativeScale: Double(scene.screen.nativeScale),
-                                          calibratedPointsPerMM: calibrations[key])
+                                          calibratedPointsPerMM: setup.pointsPerMMByScreen[key])
         let portraitCamera = DeviceDisplayTable.portraitCameraPosition(portraitWidth: portraitWidth,
-                                                                       portraitHeight: portraitHeight)
-        let camera = DeviceDisplayTable.rotate(portraitCamera, to: orientation,
+                                                                       portraitHeight: portraitHeight,
+                                                                       userPosition: setup.cameraPositionByScreen[key])
+        let camera = DeviceDisplayTable.rotate(portraitCamera.position, to: orientation,
                                                portraitWidth: portraitWidth, portraitHeight: portraitHeight)
 
         return ScreenGeometry(widthPt: width, heightPt: height,
                               pointsPerMeter: scale.pointsPerMeter, scaleSource: scale.source,
-                              cameraPositionPt: camera, orientation: orientation)
+                              cameraPositionPt: camera, orientation: orientation,
+                              cameraMountingRotationDeg: setup.mountingRotationByScreen[key].map(CameraMounting.normalized),
+                              cameraPositionSource: portraitCamera.source)
     }
 
     /// Hardware model identifier such as "iPhone16,1" (simulator-aware).

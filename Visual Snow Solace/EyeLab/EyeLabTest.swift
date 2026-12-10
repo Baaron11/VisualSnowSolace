@@ -49,7 +49,7 @@ protocol EyeLabTest {
 extension EyeLabTest {
     var guardLimits: DistanceTiltLimits? {
         guard let cm = targetDistanceCm else { return nil }
-        return DistanceTiltLimits(minCm: cm - 5, maxCm: cm + 5, maxRollDeg: 3)
+        return .around(targetCm: cm)
     }
 }
 

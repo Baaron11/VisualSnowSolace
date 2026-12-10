@@ -115,6 +115,11 @@ nonisolated struct EyeSample: Codable, Equatable, Sendable {
     var headYawDeg: Double
     var headPitchDeg: Double
     var headRollDeg: Double
+    /// Head roll smoothed for guards and readouts (median over ~250 ms of
+    /// tracked samples, then an EMA; see RollSmoother). Set by the tracking
+    /// session; nil in samples built outside it and in older runs.
+    /// `headRollDeg` stays the raw per-frame value.
+    var smoothedHeadRollDeg: Double? = nil
 
     /// Eye rotation relative to the head. Positive yaw = toward the
     /// subject's right, positive pitch = up.
@@ -144,6 +149,10 @@ nonisolated struct EyeSample: Codable, Equatable, Sendable {
     var isBlinking: Bool
 
     var stimulus: StimulusState
+
+    /// Roll used by distance/tilt guards and readouts: the smoothed value
+    /// when available, else the raw one.
+    var guardRollDeg: Double { smoothedHeadRollDeg ?? headRollDeg }
 
     /// True when the sample can be used for gaze statistics.
     var isUsable: Bool {

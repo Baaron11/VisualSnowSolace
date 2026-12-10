@@ -23,12 +23,41 @@ private struct EyeLabTrackingModifier: ViewModifier {
                 session.start()
             }
             .onDisappear { session.stop() }
-            .onChange(of: settings.eyeLabPointsPerMMByScreen) { sync() }
+            .onChange(of: settings.eyeLabScreenSetup) { sync() }
             .onChange(of: settings.eyeLabFlipHorizontal) { sync() }
+            .alert(NSLocalizedString("eyeLab.mounting.prompt.title", comment: "Camera rotated prompt title"),
+                   isPresented: isPromptPresented) {
+                Button(NSLocalizedString("eyeLab.mounting.prompt.fix", comment: "Fix the camera rotation automatically")) {
+                    if let suggestion = session.mountingSuggestion {
+                        settings.setEyeLabMountingRotation(suggestion.degrees, forScreenKey: suggestion.screenKey)
+                    }
+                    session.clearMountingSuggestion()
+                }
+                Button(NSLocalizedString("eyeLab.mounting.prompt.notNow", comment: "Dismiss the camera rotation prompt"),
+                       role: .cancel) {
+                    session.clearMountingSuggestion()
+                }
+            } message: {
+                Text(String(format: NSLocalizedString("eyeLab.mounting.prompt.message",
+                                                      comment: "Camera rotated prompt body, %d = detected rotation in degrees"),
+                            session.mountingSuggestion?.degrees ?? 0))
+            }
+    }
+
+    /// Only automatic suggestions prompt; Screen setup handles manual ones.
+    private var isPromptPresented: Binding<Bool> {
+        Binding {
+            guard let s = session.mountingSuggestion else { return false }
+            return !s.isManual
+        } set: { presented in
+            if !presented, session.mountingSuggestion?.isManual == false {
+                session.clearMountingSuggestion()
+            }
+        }
     }
 
     private func sync() {
-        session.physicalCalibrations = settings.eyeLabPointsPerMMByScreen
+        session.screenSetup = settings.eyeLabScreenSetup
         session.flipHorizontal = settings.eyeLabFlipHorizontal
     }
 }
@@ -49,9 +78,10 @@ struct DistanceTiltGuard: ViewModifier {
     @Binding var isViolated: Bool
 
     @State private var debouncer = GuardDebouncer()
+    @State private var evaluator: GuardEvaluator?
 
     func body(content: Content) -> some View {
-        let status = limits.evaluate(session.latestSample)
+        let status = currentStatus
         let showWarning = isEnabled && debouncer.isViolated
 
         content
@@ -65,7 +95,11 @@ struct DistanceTiltGuard: ViewModifier {
             }
             .onChange(of: session.latestSample?.frameTimestamp) {
                 let t = session.latestSample?.frameTimestamp ?? 0
-                debouncer.update(status: limits.evaluate(session.latestSample), at: t)
+                var e = evaluator ?? GuardEvaluator(limits: limits)
+                if e.limits != limits { e.reset(limits: limits) }
+                let newStatus = e.update(session.latestSample)
+                evaluator = e
+                debouncer.update(status: newStatus, at: t)
                 let violated = isEnabled && debouncer.isViolated
                 if violated != isViolated { isViolated = violated }
             }
@@ -73,11 +107,18 @@ struct DistanceTiltGuard: ViewModifier {
                 if !session.isRunning, isEnabled, !isViolated { isViolated = true }
             }
     }
+
+    /// Latest status with the roll hysteresis applied.
+    private var currentStatus: GuardStatus {
+        guard let e = evaluator, e.limits == limits else { return limits.evaluate(session.latestSample) }
+        return e.status
+    }
 }
 
 extension View {
     /// Dims and overlays guidance when distance or roll leave `limits`.
-    /// `isViolated` is debounced (≈0.3 s to trip, 0.5 s to clear).
+    /// Roll is the smoothed roll with hysteresis (DistanceTiltLimits);
+    /// `isViolated` is then debounced (≈0.3 s to trip, 0.5 s to clear).
     func distanceTiltGuard(_ limits: DistanceTiltLimits,
                            session: FaceTrackingSession = .shared,
                            isEnabled: Bool = true,
@@ -128,7 +169,8 @@ struct PositionReadout: View {
     var body: some View {
         let tracked = sample.map { $0.faceDetected && $0.isTracked } ?? false
         let distance = sample?.distanceCm ?? 0
-        let roll = sample?.headRollDeg ?? 0
+        // Smoothed roll (the value the guards use); raw roll stays in the data.
+        let roll = sample?.guardRollDeg ?? 0
         let distanceOK = tracked && distance >= limits.minCm && distance <= limits.maxCm
         let rollOK = tracked && abs(roll) <= limits.maxRollDeg
 

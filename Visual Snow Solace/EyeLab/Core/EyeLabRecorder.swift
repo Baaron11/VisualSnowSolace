@@ -38,6 +38,22 @@ nonisolated struct EyeLabRun: Codable, Identifiable, Sendable {
     var metrics: [EyeLabMetric]
     var verdict: String?
     var samples: [EyeSample]
+    /// Camera mounting rotation applied while recording (0/90/180/270°);
+    /// nil when none was stored for the screen (0° applied) or in older runs.
+    var mountingRotationDeg: Int? = nil
+    /// Where the camera position came from (table / user / fallback).
+    var cameraPositionSource: CameraPositionSource? = nil
+    /// How the screen's scale calibration was measured (axis, reference,
+    /// length); nil when the screen was not calibrated by the user.
+    var scaleCalibration: ScaleCalibrationInfo? = nil
+
+    /// Copies the screen-setup metadata from `geometry` and `setup`.
+    mutating func recordScreenSetup(geometry: ScreenGeometry, setup: ScreenSetupValues) {
+        mountingRotationDeg = geometry.cameraMountingRotationDeg
+        cameraPositionSource = geometry.cameraPositionSource
+        scaleCalibration = geometry.scaleSource == .userCalibrated
+            ? setup.scaleCalibrationByScreen[geometry.screenKey] : nil
+    }
 
     var summary: EyeLabRunSummary {
         EyeLabRunSummary(id: id, testId: testId, date: date, deviceModel: deviceModel,
@@ -83,6 +99,8 @@ nonisolated enum EyeSampleCSV {
         "gaze_combined_x_pt", "gaze_combined_y_pt", "gaze_corrected_x_pt", "gaze_corrected_y_pt",
         "vergence_deg", "blink_left", "blink_right", "is_blinking",
         "target_id", "target_x_pt", "target_y_pt", "trial_index", "repetition", "phase",
+        // Appended last so existing column positions do not move.
+        "head_roll_smoothed_deg",
     ]
 
     static func row(_ s: EyeSample) -> [String] {
@@ -99,6 +117,7 @@ nonisolated enum EyeSampleCSV {
             escape(s.stimulus.targetId ?? ""), num(s.stimulus.target?.x), num(s.stimulus.target?.y),
             s.stimulus.trialIndex.map(String.init) ?? "", s.stimulus.repetition.map(String.init) ?? "",
             s.stimulus.phase.rawValue,
+            num(s.smoothedHeadRollDeg),
         ]
     }
 

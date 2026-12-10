@@ -294,6 +294,8 @@ final class EyeLabCoreTests: XCTestCase {
         XCTAssertEqual(limits.evaluate(s), .tooFar)
         s.distanceCm = 40
         s.headRollDeg = -4
+        XCTAssertEqual(limits.evaluate(s), .ok, "4° is inside the 5° sensor-accuracy limit")
+        s.headRollDeg = -6
         XCTAssertEqual(limits.evaluate(s), .tilted)
         s.isTracked = false
         XCTAssertEqual(limits.evaluate(s), .noFace)

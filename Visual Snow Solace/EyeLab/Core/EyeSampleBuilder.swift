@@ -23,7 +23,12 @@ nonisolated enum EyeSampleBuilder {
         }
 
         let projector = GazeProjector(geometry: geometry, flipHorizontal: flipHorizontal)
-        let cameraFromWorld = EyeLabMath.toDouble(viewMatrix)
+        // Correct for a camera that is physically rotated relative to this
+        // display's "up" (CameraMounting). Applied to the view matrix so head
+        // pose, eye rays, eye midpoint, gaze projection and vergence all use
+        // the same display-aligned camera axes.
+        let cameraFromWorld = CameraMounting.correctedCameraFromWorld(EyeLabMath.toDouble(viewMatrix),
+                                                                      mountingDeg: geometry.appliedMountingRotationDeg)
         let faceFromLeft = EyeLabMath.toDouble(face.faceFromLeftEye)
         let faceFromRight = EyeLabMath.toDouble(face.faceFromRightEye)
 
