@@ -1,7 +1,7 @@
 // HomeView.swift
 // Visual Snow Solace
 //
-// Main hub screen with a 2×2 grid of feature tiles. Embedded in a
+// Main hub screen with a two-column grid of feature tiles. Embedded in a
 // NavigationStack so tiles can push detail views. A gear icon in the
 // toolbar navigates to Settings.
 
@@ -46,6 +46,12 @@ struct HomeView: View {
                         TileView(title: NSLocalizedString("home.research", comment: "Research tile title"), icon: "book.pages", enabled: true)
                     }
                     .accessibilityLabel(NSLocalizedString("home.research.accessibility", comment: "Research tile accessibility"))
+
+                    // Eye Lab (Experimental) tile
+                    NavigationLink(destination: EyeLabRootView()) {
+                        TileView(title: NSLocalizedString("home.eyeLab", comment: "Eye Lab tile title"), icon: "eye.circle", enabled: true)
+                    }
+                    .accessibilityLabel(NSLocalizedString("home.eyeLab.accessibility", comment: "Eye Lab tile accessibility"))
                 }
                 .padding()
             }

@@ -406,7 +406,7 @@
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
-				INFOPLIST_KEY_NSCameraUsageDescription = "This app uses the camera for the Lens Mode overlay feature in Visual Training.\n";
+				INFOPLIST_KEY_NSCameraUsageDescription = "This app uses the camera for the Lens Mode overlay feature in Visual Training, and for on-device face and eye tracking in the experimental Eye Lab. Camera and tracking data are processed on your device and never uploaded.";
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphonesimulator*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents[sdk=iphoneos*]" = YES;
@@ -453,7 +453,7 @@
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
-				INFOPLIST_KEY_NSCameraUsageDescription = "This app uses the camera for the Lens Mode overlay feature in Visual Training.\n";
+				INFOPLIST_KEY_NSCameraUsageDescription = "This app uses the camera for the Lens Mode overlay feature in Visual Training, and for on-device face and eye tracking in the experimental Eye Lab. Camera and tracking data are processed on your device and never uploaded.";
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphonesimulator*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents[sdk=iphoneos*]" = YES;
