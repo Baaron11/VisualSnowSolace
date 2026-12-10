@@ -188,13 +188,19 @@ final class EyeLabRecorder {
             .sorted { $0.date > $1.date }
     }
 
-    func save(_ run: EyeLabRun) throws {
+    /// Saves `run`, adding passive head-posture metrics (HeadPostureMonitor)
+    /// for every test. Returns the run as stored.
+    @discardableResult
+    func save(_ run: EyeLabRun) throws -> EyeLabRun {
+        var run = run
+        HeadPostureMonitor.attach(to: &run)
         try ensureDirectory()
         let encoder = Self.makeEncoder()
         try encoder.encode(run).write(to: runURL(run.id), options: [.atomic, .completeFileProtection])
         try encoder.encode(run.summary).write(to: summaryURL(run.id), options: [.atomic, .completeFileProtection])
         lastError = nil
         reload()
+        return run
     }
 
     func load(id: UUID) throws -> EyeLabRun {

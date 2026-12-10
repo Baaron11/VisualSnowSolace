@@ -110,6 +110,19 @@ nonisolated enum EyeLabMath {
         return sqrt(ss / Double(values.count - 1))
     }
 
+    /// Least-squares slope of y on x, nil with fewer than two distinct x.
+    static func linearSlope(xs: [Double], ys: [Double]) -> Double? {
+        guard xs.count == ys.count, xs.count > 1,
+              let mx = mean(xs), let my = mean(ys) else { return nil }
+        var sxy = 0.0, sxx = 0.0
+        for i in xs.indices {
+            sxy += (xs[i] - mx) * (ys[i] - my)
+            sxx += (xs[i] - mx) * (xs[i] - mx)
+        }
+        guard sxx > 1e-12 else { return nil }
+        return sxy / sxx
+    }
+
     static func median(_ values: [Double]) -> Double? {
         guard !values.isEmpty else { return nil }
         let sorted = values.sorted()

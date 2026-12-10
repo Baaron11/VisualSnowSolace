@@ -54,8 +54,24 @@ enum EyeLabText {
         EyeLabTestRegistry.test(id: testId)?.title ?? testId
     }
 
+    static func pursuitPath(_ path: EyeLabPursuitPath) -> String {
+        switch path {
+        case .horizontal: return NSLocalizedString("eyeLab.pursuit.path.horizontal", comment: "Pursuit path")
+        case .vertical: return NSLocalizedString("eyeLab.pursuit.path.vertical", comment: "Pursuit path")
+        case .diagonal: return NSLocalizedString("eyeLab.pursuit.path.diagonal", comment: "Pursuit path")
+        case .figureEight: return NSLocalizedString("eyeLab.pursuit.path.figureEight", comment: "Pursuit path")
+        }
+    }
+
+    /// One-line habitual head posture, e.g. for the runs list.
+    static func habitualTilt(_ p: HeadPostureSummary) -> String {
+        String(format: NSLocalizedString("eyeLab.posture.summary", comment: "Habitual tilt: roll %1$+.1f°, yaw %2$+.1f°, pitch %3$+.1f°"),
+               p.rollMeanDeg, p.yawMeanDeg, p.pitchMeanDeg)
+    }
+
     /// Human-readable name for a stored metric key.
     static func metricName(_ key: String) -> String {
+        if let name = newTestMetricName(key) { return name }
         if key.hasPrefix("point."), key.hasSuffix(".accuracy") || key.hasSuffix(".precision") {
             let parts = key.split(separator: ".")
             let point = parts.count > 1 ? String(parts[1]) : key
@@ -89,9 +105,114 @@ enum EyeLabText {
     }
 
     static func metricValue(_ metric: EyeLabMetric) -> String {
-        let decimals = (metric.unit == "Hz" || metric.unit == "%" || metric.unit == "cm" || metric.unit.isEmpty) ? 0 : 2
+        let decimals: Int
+        switch metric.unit {
+        case "Hz", "%":
+            decimals = 0
+        case "cm":
+            // NPC and alignment distances are read to the millimetre.
+            decimals = metric.key.hasPrefix("npc.") || metric.key.hasPrefix("align.") ? 1 : 0
+        case "":
+            // Counts are integers; ratios such as pursuit gain are not.
+            decimals = metric.value == metric.value.rounded() ? 0 : 2
+        case "Δ", "°/s":
+            decimals = 1
+        default:
+            decimals = 2
+        }
         let number = String(format: "%.\(decimals)f", metric.value)
         if metric.unit.isEmpty { return number }
         return metric.unit.hasPrefix("°") ? number + metric.unit : "\(number) \(metric.unit)"
+    }
+
+    // MARK: Metric names for the alignment, NPC, pursuit and posture tests
+
+    private static func newTestMetricName(_ key: String) -> String? {
+        let parts = key.split(separator: ".").map(String.init)
+        guard let first = parts.first else { return nil }
+        switch first {
+        case "align": return alignmentMetricName(parts)
+        case "npc": return npcMetricName(parts)
+        case "pursuit": return pursuitMetricName(parts)
+        case "posture": return postureMetricName(key)
+        default: return nil
+        }
+    }
+
+    /// align.<far|near>.<h|v>.<mean|sd|trialN>, align.<block>.<roll|distance>
+    private static func alignmentMetricName(_ parts: [String]) -> String? {
+        guard parts.count >= 3, let block = AlignmentBlock(rawValue: parts[1]) else { return nil }
+        let cm = block.targetDistanceCm
+        if parts.count == 3 {
+            switch parts[2] {
+            case "roll": return String(format: NSLocalizedString("eyeLab.metric.align.roll", comment: "Mean head roll, %.0f cm block"), cm)
+            case "distance": return String(format: NSLocalizedString("eyeLab.metric.align.distance", comment: "Mean distance, %.0f cm block"), cm)
+            default: return nil
+            }
+        }
+        let axis = parts[2]
+        guard axis == "h" || axis == "v" else { return nil }
+        let stat = parts[3]
+        if stat == "mean" {
+            return String(format: NSLocalizedString("eyeLab.metric.align.\(axis).mean", comment: "Alignment mean, %.0f cm block"), cm)
+        }
+        if stat == "sd" {
+            return String(format: NSLocalizedString("eyeLab.metric.align.\(axis).sd", comment: "Alignment SD, %.0f cm block"), cm)
+        }
+        if stat.hasPrefix("trial"), let n = Int(stat.dropFirst(5)) {
+            return String(format: NSLocalizedString("eyeLab.metric.align.\(axis).trial", comment: "Alignment trial %1$d, %2$.0f cm block"), n, cm)
+        }
+        return nil
+    }
+
+    private static func npcMetricName(_ parts: [String]) -> String? {
+        let key = parts.joined(separator: ".")
+        switch key {
+        case "npc.break.mean": return NSLocalizedString("eyeLab.metric.npc.break.mean", comment: "Metric name")
+        case "npc.break.sd": return NSLocalizedString("eyeLab.metric.npc.break.sd", comment: "Metric name")
+        case "npc.recovery.mean": return NSLocalizedString("eyeLab.metric.npc.recovery.mean", comment: "Metric name")
+        case "npc.recovery.sd": return NSLocalizedString("eyeLab.metric.npc.recovery.sd", comment: "Metric name")
+        case "npc.lastTracked": return NSLocalizedString("eyeLab.metric.npc.lastTracked", comment: "Metric name")
+        case "npc.upperBounds": return NSLocalizedString("eyeLab.metric.npc.upperBounds", comment: "Metric name")
+        case "npc.noBreak": return NSLocalizedString("eyeLab.metric.npc.noBreak", comment: "Metric name")
+        case "npc.fatigue.slope": return NSLocalizedString("eyeLab.metric.npc.fatigue.slope", comment: "Metric name")
+        default: break
+        }
+        // npc.repN.break / npc.repN.recovery
+        guard parts.count == 3, parts[1].hasPrefix("rep"), let n = Int(parts[1].dropFirst(3)) else { return nil }
+        switch parts[2] {
+        case "break": return String(format: NSLocalizedString("eyeLab.metric.npc.rep.break", comment: "Repetition %d break"), n)
+        case "recovery": return String(format: NSLocalizedString("eyeLab.metric.npc.rep.recovery", comment: "Repetition %d recovery"), n)
+        default: return nil
+        }
+    }
+
+    private static func pursuitMetricName(_ parts: [String]) -> String? {
+        // pursuit.seg.<path>.<speed>.<gainL|gainR|sacL|sacR|amplitude>
+        if parts.count == 5, parts[1] == "seg", let path = EyeLabPursuitPath(rawValue: parts[2]), let speed = Int(parts[3]) {
+            let statKey: String
+            switch parts[4] {
+            case "gainL": statKey = "eyeLab.metric.pursuit.seg.gainL"
+            case "gainR": statKey = "eyeLab.metric.pursuit.seg.gainR"
+            case "sacL": statKey = "eyeLab.metric.pursuit.seg.sacL"
+            case "sacR": statKey = "eyeLab.metric.pursuit.seg.sacR"
+            case "amplitude": statKey = "eyeLab.metric.pursuit.seg.amplitude"
+            default: return nil
+            }
+            return String(format: NSLocalizedString(statKey, comment: "Per-segment pursuit metric, %1$@ path, %2$d speed"),
+                          pursuitPath(path), speed)
+        }
+        let key = parts.joined(separator: ".")
+        let known = ["pursuit.gain.left", "pursuit.gain.right", "pursuit.saccades.left", "pursuit.saccades.right",
+                     "pursuit.si.gain", "pursuit.si.saccades", "pursuit.gain.leftward", "pursuit.gain.rightward",
+                     "pursuit.si.direction", "pursuit.gain.slow", "pursuit.gain.fast", "pursuit.speed.slow",
+                     "pursuit.speed.fast", "pursuit.saccadeThreshold"]
+        guard known.contains(key) else { return nil }
+        return NSLocalizedString("eyeLab.metric.\(key)", comment: "Metric name")
+    }
+
+    private static func postureMetricName(_ key: String) -> String? {
+        guard HeadPostureMonitor.Key.all.contains(key) else { return nil }
+        return NSLocalizedString("eyeLab.metric.\(key)", comment: "Metric name")
     }
 }
