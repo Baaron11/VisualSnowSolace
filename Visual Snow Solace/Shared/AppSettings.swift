@@ -175,12 +175,69 @@ class AppSettings {
         didSet { UserDefaults.standard.set(eyeLabFlipHorizontal, forKey: Keys.eyeLabFlipHorizontal) }
     }
 
+    /// Camera mounting rotation (0, 90, 180 or 270°) keyed by screen key:
+    /// some displays (e.g. a foldable's inner screen) have the face-tracking
+    /// camera rotated relative to the display's "up". Never a fine offset.
+    var eyeLabMountingRotationByScreen: [String: Int] {
+        didSet { UserDefaults.standard.set(eyeLabMountingRotationByScreen, forKey: Keys.eyeLabMountingRotation) }
+    }
+
+    /// User-placed front-camera location in portrait window points, keyed by
+    /// screen key. Used ahead of the built-in device table.
+    var eyeLabCameraPositionByScreen: [String: Point2] {
+        didSet {
+            if let data = try? JSONEncoder().encode(eyeLabCameraPositionByScreen) {
+                UserDefaults.standard.set(data, forKey: Keys.eyeLabCameraPosition)
+            }
+        }
+    }
+
+    /// How each screen's scale calibration was measured (axis, reference).
+    var eyeLabScaleCalibrationByScreen: [String: ScaleCalibrationInfo] {
+        didSet {
+            if let data = try? JSONEncoder().encode(eyeLabScaleCalibrationByScreen) {
+                UserDefaults.standard.set(data, forKey: Keys.eyeLabScaleCalibration)
+            }
+        }
+    }
+
+    /// Everything stored per screen, for the tracking session and geometry.
+    var eyeLabScreenSetup: ScreenSetupValues {
+        ScreenSetupValues(pointsPerMMByScreen: eyeLabPointsPerMMByScreen,
+                          mountingRotationByScreen: eyeLabMountingRotationByScreen,
+                          cameraPositionByScreen: eyeLabCameraPositionByScreen,
+                          scaleCalibrationByScreen: eyeLabScaleCalibrationByScreen)
+    }
+
     func eyeLabPointsPerMM(forScreenKey key: String) -> Double? {
         eyeLabPointsPerMMByScreen[key]
     }
 
     func setEyeLabPointsPerMM(_ value: Double?, forScreenKey key: String) {
         eyeLabPointsPerMMByScreen[key] = value
+        if value == nil { eyeLabScaleCalibrationByScreen[key] = nil }
+    }
+
+    func setEyeLabPointsPerMM(_ value: Double, calibration: ScaleCalibrationInfo, forScreenKey key: String) {
+        eyeLabPointsPerMMByScreen[key] = value
+        eyeLabScaleCalibrationByScreen[key] = calibration
+    }
+
+    func eyeLabMountingRotation(forScreenKey key: String) -> Int? {
+        eyeLabMountingRotationByScreen[key]
+    }
+
+    /// Stores a mounting rotation, always snapped to a multiple of 90°.
+    func setEyeLabMountingRotation(_ degrees: Int?, forScreenKey key: String) {
+        eyeLabMountingRotationByScreen[key] = degrees.map(CameraMounting.normalized)
+    }
+
+    func eyeLabCameraPosition(forScreenKey key: String) -> Point2? {
+        eyeLabCameraPositionByScreen[key]
+    }
+
+    func setEyeLabCameraPosition(_ portraitPoint: Point2?, forScreenKey key: String) {
+        eyeLabCameraPositionByScreen[key] = portraitPoint
     }
 
     @ObservationIgnored private var isApplyingAnaglyphConfig = false
@@ -283,6 +340,19 @@ class AppSettings {
         self.anaglyphBalance = min(max(defaults.double(forKey: Keys.anaglyphBalance), -1), 1)
         self.eyeLabPointsPerMMByScreen = (defaults.dictionary(forKey: Keys.eyeLabPointsPerMM) as? [String: Double]) ?? [:]
         self.eyeLabFlipHorizontal = defaults.bool(forKey: Keys.eyeLabFlipHorizontal)
+        self.eyeLabMountingRotationByScreen = (defaults.dictionary(forKey: Keys.eyeLabMountingRotation) as? [String: Int]) ?? [:]
+        if let data = defaults.data(forKey: Keys.eyeLabCameraPosition),
+           let positions = try? JSONDecoder().decode([String: Point2].self, from: data) {
+            self.eyeLabCameraPositionByScreen = positions
+        } else {
+            self.eyeLabCameraPositionByScreen = [:]
+        }
+        if let data = defaults.data(forKey: Keys.eyeLabScaleCalibration),
+           let infos = try? JSONDecoder().decode([String: ScaleCalibrationInfo].self, from: data) {
+            self.eyeLabScaleCalibrationByScreen = infos
+        } else {
+            self.eyeLabScaleCalibrationByScreen = [:]
+        }
         if let data = defaults.data(forKey: Keys.anaglyphProfiles),
            let profiles = try? JSONDecoder().decode([AnaglyphProfile].self, from: data) {
             self.anaglyphProfiles = profiles
@@ -316,5 +386,8 @@ class AppSettings {
         static let anaglyphProfiles = "appSettings.anaglyphProfiles"
         static let eyeLabPointsPerMM = "appSettings.eyeLabPointsPerMMByScreen"
         static let eyeLabFlipHorizontal = "appSettings.eyeLabFlipHorizontal"
+        static let eyeLabMountingRotation = "appSettings.eyeLabMountingRotationByScreen"
+        static let eyeLabCameraPosition = "appSettings.eyeLabCameraPositionByScreen"
+        static let eyeLabScaleCalibration = "appSettings.eyeLabScaleCalibrationByScreen"
     }
 }

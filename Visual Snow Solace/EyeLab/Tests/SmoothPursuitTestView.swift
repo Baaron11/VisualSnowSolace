@@ -31,10 +31,10 @@ struct SmoothPursuitTest: EyeLabTest {
     var systemImage: String { "point.topleft.down.to.point.bottomright.curvepath" }
     var requiredSetup: EyeLabSetupRequirements { [.faceTracking, .physicalScale] }
     var targetDistanceCm: Double? { 40 }
-    var guardLimits: DistanceTiltLimits? { .standard40cm }
+    var guardLimits: DistanceTiltLimits? { .smoothPursuit }
 
     func makeView(context: EyeLabTestContext) -> AnyView {
-        AnyView(SmoothPursuitTestView(context: context, limits: guardLimits ?? .standard40cm))
+        AnyView(SmoothPursuitTestView(context: context, limits: guardLimits ?? .smoothPursuit))
     }
 }
 
@@ -523,6 +523,7 @@ struct SmoothPursuitTestView: View {
         Form {
             Section {
                 EyeLabResultCaveat()
+                ScreenSetupBanner()
                 Text(NSLocalizedString("eyeLab.pursuit.intro.body", comment: "What the pursuit test does"))
                 EyeLabStepRow(number: 1, text: NSLocalizedString("eyeLab.pursuit.intro.step1", comment: "Step 1"))
                 EyeLabStepRow(number: 2, text: NSLocalizedString("eyeLab.pursuit.intro.step2", comment: "Step 2"))

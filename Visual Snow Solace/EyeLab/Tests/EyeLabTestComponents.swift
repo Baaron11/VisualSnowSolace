@@ -125,13 +125,15 @@ enum EyeLabRunFactory {
                      metrics: [EyeLabMetric], verdict: String? = nil,
                      samples: [EyeSample]) -> EyeLabRun? {
         guard let geometry = geometry ?? session.geometry else { return nil }
-        return EyeLabRun(id: UUID(), testId: testId, date: Date(),
-                         deviceModel: ScreenGeometryReader.modelIdentifier,
-                         systemVersion: ScreenGeometryReader.systemVersion,
-                         foldStateGuess: geometry.foldStateGuess,
-                         geometry: geometry, nominalFrameRate: session.nominalFrameRate,
-                         appliedCorrection: session.correction, learnedCorrection: nil,
-                         metrics: metrics, verdict: verdict, samples: samples)
+        var run = EyeLabRun(id: UUID(), testId: testId, date: Date(),
+                            deviceModel: ScreenGeometryReader.modelIdentifier,
+                            systemVersion: ScreenGeometryReader.systemVersion,
+                            foldStateGuess: geometry.foldStateGuess,
+                            geometry: geometry, nominalFrameRate: session.nominalFrameRate,
+                            appliedCorrection: session.correction, learnedCorrection: nil,
+                            metrics: metrics, verdict: verdict, samples: samples)
+        run.recordScreenSetup(geometry: geometry, setup: session.screenSetup)
+        return run
     }
 
     /// Saves `run` and returns the stored run (with head-posture metrics)

@@ -19,10 +19,10 @@ struct SensorAccuracyTest: EyeLabTest {
     var systemImage: String { "scope" }
     var requiredSetup: EyeLabSetupRequirements { [.faceTracking, .physicalScale] }
     var targetDistanceCm: Double? { 40 }
-    var guardLimits: DistanceTiltLimits? { .standard40cm }
+    var guardLimits: DistanceTiltLimits? { .sensorAccuracy }
 
     func makeView(context: EyeLabTestContext) -> AnyView {
-        AnyView(SensorAccuracyTestView(context: context, limits: guardLimits ?? .standard40cm))
+        AnyView(SensorAccuracyTestView(context: context, limits: guardLimits ?? .sensorAccuracy))
     }
 }
 
@@ -144,13 +144,14 @@ final class SensorAccuracyRunner {
             session.correction = correction
         }
 
-        let run = EyeLabRun(id: UUID(), testId: SensorAccuracyTest.testId, date: Date(),
+        var run = EyeLabRun(id: UUID(), testId: SensorAccuracyTest.testId, date: Date(),
                             deviceModel: ScreenGeometryReader.modelIdentifier,
                             systemVersion: ScreenGeometryReader.systemVersion,
                             foldStateGuess: geometry.foldStateGuess,
                             geometry: geometry, nominalFrameRate: session.nominalFrameRate,
                             appliedCorrection: appliedCorrection, learnedCorrection: report.correction,
                             metrics: report.metrics, verdict: report.verdict.rawValue, samples: samples)
+        run.recordScreenSetup(geometry: geometry, setup: session.screenSetup)
         do {
             try recorder.save(run)
         } catch {

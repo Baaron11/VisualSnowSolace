@@ -44,8 +44,25 @@ final class FaceTrackingSession: NSObject {
     /// Applied to produce EyeSample.gazeCorrected. Learned by the 9-point test.
     var correction: AffineCorrection?
     var flipHorizontal = false
-    /// Credit-card calibrations (points per mm by screen key), mirrored from AppSettings.
-    var physicalCalibrations: [String: Double] = [:]
+    /// Per-screen setup (scale calibrations, camera mounting rotation,
+    /// camera location), mirrored from AppSettings.
+    var screenSetup = ScreenSetupValues()
+    /// Scale calibrations (points per mm by screen key), mirrored from AppSettings.
+    var physicalCalibrations: [String: Double] {
+        get { screenSetup.pointsPerMMByScreen }
+        set { screenSetup.pointsPerMMByScreen = newValue }
+    }
+
+    // MARK: Camera mounting detection
+
+    /// A detected camera rotation waiting to be confirmed (auto-detection)
+    /// or stored (manual re-detect from Screen setup).
+    private(set) var mountingSuggestion: CameraMountingSuggestion?
+    /// True while a manual re-detect is running. The stored mounting rotation
+    /// is not applied meanwhile, so the detector sees the raw roll.
+    private(set) var isRedetectingMounting = false
+    /// Set when a manual re-detect could not decide within its time limit.
+    private(set) var mountingDetectionFailed = false
 
     // MARK: Recording
 
@@ -59,6 +76,15 @@ final class FaceTrackingSession: NSObject {
     @ObservationIgnored private var rateWindow: [Double] = []
     @ObservationIgnored private var framesSinceRateUpdate = 0
     @ObservationIgnored private var activeClients = 0
+    @ObservationIgnored private var rollSmoother = RollSmoother()
+    @ObservationIgnored private var mountingDetector = CameraMountingDetector()
+    @ObservationIgnored private var mountingDetectorKey: String?
+    /// Screens auto-detection already settled this app session (upright, or
+    /// the user answered the prompt).
+    @ObservationIgnored private var mountingCheckedKeys: Set<String> = []
+    @ObservationIgnored private var redetectStartedAt: Double?
+    /// Manual re-detect gives up after this many seconds without a clear result.
+    static let redetectTimeoutS = 8.0
 
     override init() {
         super.init()
@@ -98,10 +124,13 @@ final class FaceTrackingSession: NSObject {
         isRecording = false
         latestSample = nil
         stimulus = .idle
+        cancelMountingRedetect()
     }
 
     func resetStatistics() {
         lastTimestamp = nil
+        rollSmoother.reset()
+        mountingDetector.reset()
         rateWindow = []
         framesSinceRateUpdate = 0
         droppedFrameCount = 0
@@ -139,15 +168,95 @@ final class FaceTrackingSession: NSObject {
     fileprivate func ingest(_ raw: RawFaceFrame) {
         updateRate(raw.timestamp)
 
-        guard let geometry = ScreenGeometryReader.current(calibrations: physicalCalibrations) else { return }
-        if geometry != self.geometry { self.geometry = geometry }
+        guard var geometry = ScreenGeometryReader.current(setup: screenSetup) else { return }
+        if isRedetectingMounting {
+            // Measure the raw roll: no stored rotation applied while re-detecting.
+            geometry.cameraMountingRotationDeg = nil
+        }
+        if geometry != self.geometry {
+            // A different screen or camera rotation changes what roll means:
+            // do not smooth across it.
+            if geometry.screenKey != self.geometry?.screenKey
+                || geometry.appliedMountingRotationDeg != self.geometry?.appliedMountingRotationDeg {
+                rollSmoother.reset()
+            }
+            self.geometry = geometry
+        }
 
-        let sample = EyeSampleBuilder.build(raw: raw, geometry: geometry, stimulus: stimulus,
+        var sample = EyeSampleBuilder.build(raw: raw, geometry: geometry, stimulus: stimulus,
                                             correction: correction, flipHorizontal: flipHorizontal)
+        let tracked = sample.faceDetected && sample.isTracked
+        sample.smoothedHeadRollDeg = rollSmoother.add(rollDeg: sample.headRollDeg, at: raw.timestamp,
+                                                      tracked: tracked)
+        if !tracked { sample.smoothedHeadRollDeg = nil }
         latestSample = sample
+        detectMounting(sample: sample, geometry: geometry)
         if isRecording {
             recordedSamples.append(sample)
             recordedCount = recordedSamples.count
+        }
+    }
+
+    // MARK: Camera mounting
+
+    /// Starts a manual re-detect for the current screen (Screen setup).
+    func redetectMounting() {
+        mountingSuggestion = nil
+        mountingDetectionFailed = false
+        mountingDetector.reset()
+        mountingDetectorKey = nil
+        redetectStartedAt = nil
+        isRedetectingMounting = true
+    }
+
+    func cancelMountingRedetect() {
+        isRedetectingMounting = false
+        redetectStartedAt = nil
+        mountingDetector.reset()
+    }
+
+    /// The user answered the prompt (or Screen setup stored a manual
+    /// result): stop suggesting for that screen this app session.
+    func clearMountingSuggestion() {
+        if let key = mountingSuggestion?.screenKey { mountingCheckedKeys.insert(key) }
+        mountingSuggestion = nil
+    }
+
+    /// Auto-detection runs only when no rotation is stored for the current
+    /// screen; manual re-detect runs whenever requested. Fine offsets are
+    /// never produced: the detector only answers in quarter turns.
+    private func detectMounting(sample: EyeSample, geometry: ScreenGeometry) {
+        let key = geometry.screenKey
+        let manual = isRedetectingMounting
+        guard manual || (screenSetup.mountingRotationByScreen[key] == nil
+                         && !mountingCheckedKeys.contains(key)
+                         && mountingSuggestion?.screenKey != key) else { return }
+        if mountingDetectorKey != key {
+            mountingDetector.reset()
+            mountingDetectorKey = key
+        }
+        if manual {
+            if redetectStartedAt == nil { redetectStartedAt = sample.frameTimestamp }
+            if let start = redetectStartedAt, sample.frameTimestamp - start > Self.redetectTimeoutS {
+                cancelMountingRedetect()
+                mountingDetectionFailed = true
+                return
+            }
+        }
+        let tracked = sample.faceDetected && sample.isTracked
+        switch mountingDetector.add(rollDeg: sample.headRollDeg, at: sample.frameTimestamp, tracked: tracked) {
+        case .pending, .unclear:
+            break
+        case .upright:
+            if manual {
+                cancelMountingRedetect()
+                mountingSuggestion = CameraMountingSuggestion(screenKey: key, degrees: 0, isManual: true)
+            } else {
+                mountingCheckedKeys.insert(key)
+            }
+        case .rotated(let degrees):
+            if manual { cancelMountingRedetect() }
+            mountingSuggestion = CameraMountingSuggestion(screenKey: key, degrees: degrees, isManual: manual)
         }
     }
 

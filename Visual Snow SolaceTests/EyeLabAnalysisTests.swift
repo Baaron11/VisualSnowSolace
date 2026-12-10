@@ -99,6 +99,75 @@ final class EyeLabAnalysisTests: XCTestCase {
         XCTAssertFalse(keys.contains("align.near.h.mean"))
     }
 
+    // MARK: Roll correction
+
+    func testRollCorrectedOffsetRotatesIntoHeadAxes() {
+        // Head tilted 3° toward the right shoulder (headRollDeg = +3) is
+        // clockwise in screen axes: φ = −3°, offset rotated by +3°.
+        let phi = DissociatedAlignmentMath.screenRollDeg(headRollDeg: 3)
+        XCTAssertEqual(phi, -3)
+        let r = DissociatedAlignmentMath.rollCorrectedOffset(x: 60, y: 0, screenRollDeg: phi)
+        let a = 3 * Double.pi / 180
+        XCTAssertEqual(r.x, 60 * cos(a), accuracy: 1e-12)
+        XCTAssertEqual(r.y, 60 * sin(a), accuracy: 1e-12)
+        // Zero roll leaves the offset unchanged.
+        let z = DissociatedAlignmentMath.rollCorrectedOffset(x: 12, y: -7, screenRollDeg: 0)
+        XCTAssertEqual(z.x, 12, accuracy: 1e-12)
+        XCTAssertEqual(z.y, -7, accuracy: 1e-12)
+    }
+
+    func testPureHorizontalOffsetAt3DegreesRoll() {
+        // 60 pt at 6 pt/mm = 1 cm; at 40 cm that is 2.5 Δ. Right eye sees the
+        // dot and it sits to the right of the line → exo: raw −2.5 Δ.
+        let a = 3 * Double.pi / 180
+        for (roll, crossSign) in [(3.0, 1.0), (-3.0, -1.0)] {
+            var t = trial(.horizontal, 0, offset: 60)
+            XCTAssertEqual(t.signedDiopters!, -2.5, accuracy: 1e-12, "uncorrected before applying")
+            t.applyRollCorrection(headRollDeg: roll)
+
+            XCTAssertEqual(t.rollUsedDeg, roll)
+            XCTAssertEqual(t.rawSignedDiopters!, -2.5, accuracy: 1e-12)
+            XCTAssertEqual(t.correctedOffsetXPt!, 60 * cos(a), accuracy: 1e-9)
+            XCTAssertEqual(t.correctedOffsetYPt!, crossSign * 60 * sin(a), accuracy: 1e-9)
+            // Reported (corrected) horizontal value: −2.5·cos 3° = −2.4966 Δ.
+            XCTAssertEqual(t.signedDiopters!, -2.5 * cos(a), accuracy: 1e-9)
+            // Vertical part revealed by the rotation: +2.5·sin 3° = 0.1308 Δ
+            // (right eye higher) at +3° roll, the opposite at −3°.
+            XCTAssertEqual(t.crossAxisDiopters!, crossSign * 2.5 * sin(a), accuracy: 1e-9)
+        }
+    }
+
+    func testVerticalTrialRollCorrection() {
+        // 30 pt up at 25 cm = 0.5 cm → 2 Δ right hyper when uncorrected.
+        var t = trial(.vertical, 0, offset: 30, distance: 25)
+        t.applyRollCorrection(headRollDeg: 3)
+        let a = 3 * Double.pi / 180
+        XCTAssertEqual(t.rawSignedDiopters!, 2, accuracy: 1e-12)
+        XCTAssertEqual(t.signedDiopters!, 2 * cos(a), accuracy: 1e-9)
+        // (0, 30) rotated by +3°: x = −30·sin 3° (left) → right eye sees the dot → eso.
+        XCTAssertEqual(t.correctedOffsetXPt!, -30 * sin(a), accuracy: 1e-9)
+        XCTAssertEqual(t.crossAxisDiopters!, 2 * sin(a), accuracy: 1e-9)
+    }
+
+    func testAlignmentMetricsReportCorrectedAndKeepRaw() {
+        var trials = [trial(.horizontal, 0, offset: -48), trial(.horizontal, 1, offset: -72),
+                      trial(.horizontal, 2, offset: -96)]
+        for i in trials.indices { trials[i].applyRollCorrection(headRollDeg: 3) }
+        let s = DissociatedAlignmentAnalysis.summary(trials, block: .far, axis: .horizontal)
+        let c = cos(3 * Double.pi / 180)
+        XCTAssertEqual(s.meanDiopters!, 3 * c, accuracy: 1e-9)
+        XCTAssertEqual(s.meanRawDiopters!, 3, accuracy: 1e-9)
+
+        let metrics = DissociatedAlignmentAnalysis.metrics(trials)
+        let byKey = Dictionary(uniqueKeysWithValues: metrics.map { ($0.key, $0.value) })
+        XCTAssertEqual(byKey["align.far.h.mean"]!, 3 * c, accuracy: 1e-9)
+        XCTAssertEqual(byKey["align.far.h.mean.raw"]!, 3, accuracy: 1e-9)
+        XCTAssertEqual(byKey["align.far.h.trial1"]!, 2 * c, accuracy: 1e-9)
+        XCTAssertEqual(byKey["align.far.h.trial1.raw"]!, 2, accuracy: 1e-9)
+        XCTAssertEqual(byKey["align.far.h.trial1.roll"]!, 3, accuracy: 1e-12)
+        XCTAssertNotNil(byKey["align.far.h.trial1.cross"])
+    }
+
     func testRandomStartOffsetRange() {
         var rng = SystemRandomNumberGenerator()
         for _ in 0..<200 {

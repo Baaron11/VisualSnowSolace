@@ -25,8 +25,11 @@ screen you are looking. Eye Lab is a research tool, not a diagnostic.
 - **Stored locally.** Each run you start is saved as a file in the app's
   private storage on your device (Application Support/EyeLab), excluded from
   device backups. You can delete individual runs or all runs at any time from
-  Eye Lab → Runs. A screen-size calibration you make with a bank card is stored
-  as a single number per screen; the card itself is never photographed.
+  Eye Lab → Runs. A screen-size calibration you make with a bank card or ruler
+  is stored as a single number per screen (plus which edge and axis you used);
+  the card or ruler is never photographed. Screen setup values (the camera
+  rotation and the camera location you set) are likewise stored per screen
+  size on your device only.
 - **Never uploaded.** The app does not send face-tracking data anywhere.
 - **User-initiated export only.** Data leaves the app only if you tap Export
   (CSV or JSON) and choose where to send it through the system share sheet.

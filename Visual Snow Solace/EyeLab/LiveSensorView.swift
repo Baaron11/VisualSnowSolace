@@ -74,6 +74,8 @@ struct LiveSensorView: View {
                          String(format: "%.1f cm", s.distanceCm))
                 statLine(NSLocalizedString("eyeLab.live.head", comment: "Head yaw/pitch/roll label"),
                          String(format: "%.1f° / %.1f° / %.1f°", s.headYawDeg, s.headPitchDeg, s.headRollDeg))
+                statLine(NSLocalizedString("eyeLab.live.rollSmoothed", comment: "Smoothed head roll label"),
+                         s.smoothedHeadRollDeg.map { String(format: "%.1f°", $0) } ?? "–")
                 statLine(NSLocalizedString("eyeLab.live.eyes", comment: "Eye yaw/pitch label"),
                          String(format: "L %.1f°/%.1f°  R %.1f°/%.1f°",
                                 s.leftEyeYawDeg, s.leftEyePitchDeg, s.rightEyeYawDeg, s.rightEyePitchDeg))
@@ -87,6 +89,15 @@ struct LiveSensorView: View {
             statLine(NSLocalizedString("eyeLab.live.dropped", comment: "Dropped frames label"),
                      "\(session.droppedFrameCount)")
             if let g = session.geometry {
+                statLine(NSLocalizedString("eyeLab.live.screenKey", comment: "Screen key label"), g.screenKey)
+                statLine(NSLocalizedString("eyeLab.live.mounting", comment: "Camera mounting rotation label"),
+                         session.isRedetectingMounting
+                            ? NSLocalizedString("eyeLab.live.mounting.detecting", comment: "Rotation being re-detected")
+                            : EyeLabText.mountingRotation(g.cameraMountingRotationDeg))
+                statLine(NSLocalizedString("eyeLab.live.camera", comment: "Camera position label"),
+                         String(format: "%@ · %.0f, %.0f pt",
+                                EyeLabText.cameraPositionSource(g.cameraPositionSource ?? .fallback),
+                                g.cameraPositionPt.x, g.cameraPositionPt.y))
                 statLine(NSLocalizedString("eyeLab.live.scale", comment: "Physical scale label"),
                          String(format: "%.2f pt/mm · %@", g.pointsPerMeter / 1000, EyeLabText.scaleSource(g.scaleSource)))
             }

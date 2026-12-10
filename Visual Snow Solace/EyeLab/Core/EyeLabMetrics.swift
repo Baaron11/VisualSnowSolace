@@ -171,20 +171,138 @@ nonisolated enum GuardStatus: String, Equatable, Sendable {
     case tilted
 }
 
+/// Distance / head-roll limits a test enforces. Every limit used by the
+/// Eye Lab is a preset here, so they can be tuned in one place.
+///
+/// Roll is checked against `EyeSample.guardRollDeg` (the smoothed roll)
+/// with hysteresis: a violation starts when |roll| > maxRollDeg and only
+/// clears once |roll| < maxRollDeg − rollHysteresisDeg.
 nonisolated struct DistanceTiltLimits: Equatable, Sendable {
     var minCm: Double
     var maxCm: Double
     var maxRollDeg: Double
 
-    /// Standard Eye Lab viewing setup: ~40 cm, phone level with the eyes.
-    static let standard40cm = DistanceTiltLimits(minCm: 35, maxCm: 45, maxRollDeg: 3)
+    // MARK: Presets (tune here)
 
-    func evaluate(_ sample: EyeSample?) -> GuardStatus {
+    /// Gap between the roll that trips the guard and the roll that clears it.
+    static let rollHysteresisDeg = 0.75
+
+    /// Sensor accuracy test: ~40 cm, |roll| ≤ 5°.
+    static let sensorAccuracy = DistanceTiltLimits(minCm: 35, maxCm: 45, maxRollDeg: 5)
+    /// Smooth pursuit test: ~40 cm, |roll| ≤ 5°.
+    static let smoothPursuit = DistanceTiltLimits(minCm: 35, maxCm: 45, maxRollDeg: 5)
+    /// NPC: the distance changes throughout the test, so only roll is limited.
+    static let npc = DistanceTiltLimits(minCm: 0, maxCm: .greatestFiniteMagnitude, maxRollDeg: 5)
+    /// Dissociated alignment: target ± 2 cm, |roll| ≤ 4°. Smaller rolls are
+    /// corrected in the analysis (DissociatedAlignmentMath.rollCorrectedOffset).
+    static func dissociatedAlignment(targetCm: Double) -> DistanceTiltLimits {
+        DistanceTiltLimits(minCm: targetCm - 2, maxCm: targetCm + 2, maxRollDeg: 4)
+    }
+    /// Default for tests that only declare a target distance: ± 5 cm, |roll| ≤ 5°.
+    static func around(targetCm: Double) -> DistanceTiltLimits {
+        DistanceTiltLimits(minCm: targetCm - 5, maxCm: targetCm + 5, maxRollDeg: 5)
+    }
+    /// Standard Eye Lab viewing setup: ~40 cm, phone level with the eyes.
+    static let standard40cm = sensorAccuracy
+
+    // MARK: Evaluation
+
+    /// Roll above which the guard counts as tilted, given whether it was
+    /// already tilted (hysteresis).
+    func rollThreshold(wasTilted: Bool) -> Double {
+        wasTilted ? max(0, maxRollDeg - Self.rollHysteresisDeg) : maxRollDeg
+    }
+
+    func isTilted(rollDeg: Double, wasTilted: Bool) -> Bool {
+        let roll = abs(rollDeg)
+        return wasTilted ? roll >= rollThreshold(wasTilted: true) : roll > maxRollDeg
+    }
+
+    /// Status of one sample. `wasTilted` enables the roll hysteresis; leave
+    /// it false for a stateless check.
+    func evaluate(_ sample: EyeSample?, wasTilted: Bool = false) -> GuardStatus {
         guard let s = sample, s.faceDetected, s.isTracked else { return .noFace }
         if s.distanceCm < minCm { return .tooClose }
         if s.distanceCm > maxCm { return .tooFar }
-        if abs(s.headRollDeg) > maxRollDeg { return .tilted }
+        if isTilted(rollDeg: s.guardRollDeg, wasTilted: wasTilted) { return .tilted }
         return .ok
+    }
+}
+
+/// Stateful wrapper around DistanceTiltLimits that remembers whether the
+/// roll was over the limit, so the roll hysteresis applies.
+nonisolated struct GuardEvaluator: Equatable, Sendable {
+    var limits: DistanceTiltLimits
+    private(set) var isTilted = false
+    private(set) var status: GuardStatus = .noFace
+
+    init(limits: DistanceTiltLimits) {
+        self.limits = limits
+    }
+
+    /// Evaluates the next sample and returns its (undebounced) status.
+    @discardableResult
+    mutating func update(_ sample: EyeSample?) -> GuardStatus {
+        if let s = sample, s.faceDetected, s.isTracked {
+            isTilted = limits.isTilted(rollDeg: s.guardRollDeg, wasTilted: isTilted)
+        }
+        status = limits.evaluate(sample, wasTilted: isTilted)
+        return status
+    }
+
+    mutating func reset(limits: DistanceTiltLimits? = nil) {
+        if let limits { self.limits = limits }
+        isTilted = false
+        status = .noFace
+    }
+}
+
+// MARK: - Roll smoothing
+
+/// Smooths head roll for guards and readouts: the median of the tracked
+/// samples in the last `windowS` seconds (rejects single-frame spikes),
+/// followed by an exponential moving average with time constant `tauS`
+/// (removes the remaining jitter). Untracked samples are skipped; after a
+/// gap longer than `resetGapS` the filter starts over.
+nonisolated struct RollSmoother: Sendable {
+    var windowS: Double = 0.25
+    var tauS: Double = 0.15
+    var resetGapS: Double = 0.5
+
+    private(set) var value: Double?
+    private var window: [(t: Double, roll: Double)] = []
+    private var lastT: Double?
+
+    init(windowS: Double = 0.25, tauS: Double = 0.15, resetGapS: Double = 0.5) {
+        self.windowS = windowS
+        self.tauS = tauS
+        self.resetGapS = resetGapS
+    }
+
+    mutating func reset() {
+        value = nil
+        window = []
+        lastT = nil
+    }
+
+    /// Feeds one sample and returns the smoothed roll (nil until the first
+    /// tracked sample, and after a long tracking gap).
+    @discardableResult
+    mutating func add(rollDeg: Double, at t: Double, tracked: Bool) -> Double? {
+        if let last = lastT, t - last > resetGapS || t < last { reset() }
+        guard tracked, rollDeg.isFinite else { return value }
+        window.append((t, rollDeg))
+        while let first = window.first, t - first.t > windowS { window.removeFirst() }
+        let median = EyeLabMath.median(window.map { $0.roll }) ?? rollDeg
+        if let previous = value, let last = lastT {
+            let dt = max(0, t - last)
+            let alpha = tauS > 0 ? 1 - exp(-dt / tauS) : 1
+            value = previous + alpha * (median - previous)
+        } else {
+            value = median
+        }
+        lastT = t
+        return value
     }
 }
 

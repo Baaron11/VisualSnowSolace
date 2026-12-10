@@ -26,6 +26,47 @@ enum EyeLabText {
         }
     }
 
+    static func cameraPositionSource(_ source: CameraPositionSource) -> String {
+        switch source {
+        case .table: return NSLocalizedString("eyeLab.camera.source.table", comment: "Camera position from device table")
+        case .user: return NSLocalizedString("eyeLab.camera.source.user", comment: "Camera position set by the user")
+        case .fallback: return NSLocalizedString("eyeLab.camera.source.fallback", comment: "Camera position unknown, top centre")
+        }
+    }
+
+    /// "90°", or "0° (not set)" when nothing is stored for the screen.
+    static func mountingRotation(_ degrees: Int?) -> String {
+        guard let degrees else {
+            return NSLocalizedString("eyeLab.mounting.notSet", comment: "No camera rotation stored, 0° applied")
+        }
+        return "\(CameraMounting.normalized(degrees))°"
+    }
+
+    /// One line for the menu row: rotation · camera source.
+    static func screenSetupSummary(_ g: ScreenGeometry) -> String {
+        "\(mountingRotation(g.cameraMountingRotationDeg)) · \(cameraPositionSource(g.cameraPositionSource ?? .fallback))"
+    }
+
+    static func scaleAxis(_ axis: ScaleCalibrationAxis) -> String {
+        switch axis {
+        case .width: return NSLocalizedString("eyeLab.scale.axis.width", comment: "Calibrate across the width")
+        case .height: return NSLocalizedString("eyeLab.scale.axis.height", comment: "Calibrate along the height")
+        }
+    }
+
+    static func scaleReference(_ reference: ScaleCalibrationReference) -> String {
+        switch reference {
+        case .cardShortSide: return NSLocalizedString("eyeLab.scale.reference.cardShort", comment: "Card short side reference")
+        case .cardLongSide: return NSLocalizedString("eyeLab.scale.reference.cardLong", comment: "Card long side reference")
+        case .ruler: return NSLocalizedString("eyeLab.scale.reference.ruler", comment: "Ruler reference")
+        }
+    }
+
+    /// e.g. "Along the height · Card, short side · 53.98 mm".
+    static func scaleCalibration(_ info: ScaleCalibrationInfo) -> String {
+        String(format: "%@ · %@ · %.2f mm", scaleAxis(info.axis), scaleReference(info.reference), info.referenceMM)
+    }
+
     static func foldState(_ code: String) -> String {
         code == "likelyUnfolded"
             ? NSLocalizedString("eyeLab.fold.unfolded", comment: "Fold state: likely unfolded")
@@ -139,7 +180,8 @@ enum EyeLabText {
         }
     }
 
-    /// align.<far|near>.<h|v>.<mean|sd|trialN>, align.<block>.<roll|distance>
+    /// align.<far|near>.<h|v>.<mean|sd|trialN>, align.<far|near>.<h|v>.mean.raw,
+    /// align.<far|near>.<h|v>.trialN.<raw|cross|roll>, align.<block>.<roll|distance>
     private static func alignmentMetricName(_ parts: [String]) -> String? {
         guard parts.count >= 3, let block = AlignmentBlock(rawValue: parts[1]) else { return nil }
         let cm = block.targetDistanceCm
@@ -153,6 +195,19 @@ enum EyeLabText {
         let axis = parts[2]
         guard axis == "h" || axis == "v" else { return nil }
         let stat = parts[3]
+        if parts.count == 5 {
+            if stat == "mean", parts[4] == "raw" {
+                return String(format: NSLocalizedString("eyeLab.metric.align.\(axis).mean.raw", comment: "Alignment mean before roll correction, %.0f cm block"), cm)
+            }
+            guard stat.hasPrefix("trial"), let n = Int(stat.dropFirst(5)) else { return nil }
+            switch parts[4] {
+            case "raw", "cross", "roll":
+                return String(format: NSLocalizedString("eyeLab.metric.align.\(axis).trial.\(parts[4])",
+                                                        comment: "Alignment trial %1$d detail, %2$.0f cm block"), n, cm)
+            default:
+                return nil
+            }
+        }
         if stat == "mean" {
             return String(format: NSLocalizedString("eyeLab.metric.align.\(axis).mean", comment: "Alignment mean, %.0f cm block"), cm)
         }

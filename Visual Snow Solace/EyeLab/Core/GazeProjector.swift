@@ -15,10 +15,13 @@
 //    "screen axes": x = user's right, y = up, z = toward the user.
 //    `flipHorizontal` exists in case a device reports mirrored x; the
 //    9-point affine correction also absorbs that kind of error.
+//    Before that, EyeSampleBuilder corrects the view matrix for the
+//    screen's camera mounting rotation (see CameraMounting), for displays
+//    whose camera is physically rotated relative to the display's "up".
 // 3. The camera's optical centre is not the screen centre. Its position in
-//    window points comes from ScreenGeometry (table keyed on screen size,
-//    with a top-centre fallback), and is converted to metres with the
-//    physical scale (points per metre).
+//    window points comes from ScreenGeometry (user-placed in Screen setup,
+//    else a table keyed on screen size, else a top-centre fallback), and is
+//    converted to metres with the physical scale (points per metre).
 // 4. Each gaze ray is intersected with the screen plane z = 0 and the hit
 //    point converted back to window points.
 //
@@ -126,9 +129,22 @@ nonisolated enum DeviceDisplayTable {
 
     /// Camera position in portrait window points.
     static func portraitCameraPosition(portraitWidth w: Double, portraitHeight h: Double) -> Point2 {
+        portraitCameraPosition(portraitWidth: w, portraitHeight: h, userPosition: nil).position
+    }
+
+    /// Camera position in portrait window points and where it came from.
+    /// A position the user placed in Screen setup wins over the table,
+    /// then the table, then the top-centre fallback.
+    static func portraitCameraPosition(portraitWidth w: Double, portraitHeight h: Double,
+                                       userPosition: Point2?) -> (position: Point2, source: CameraPositionSource) {
+        if let user = userPosition, user.x.isFinite, user.y.isFinite {
+            return (user, .user)
+        }
         let key = ScreenGeometry.screenKey(width: w, height: h)
-        let offset = cameraOffsetByScreenKey[key] ?? fallbackOffset
-        return Point2(x: w / 2 + offset.dxFromCenter, y: offset.fromTop)
+        if let offset = cameraOffsetByScreenKey[key] {
+            return (Point2(x: w / 2 + offset.dxFromCenter, y: offset.fromTop), .table)
+        }
+        return (Point2(x: w / 2 + fallbackOffset.dxFromCenter, y: fallbackOffset.fromTop), .fallback)
     }
 
     /// Converts a point given in portrait window coordinates into the window
@@ -148,6 +164,23 @@ nonisolated enum DeviceDisplayTable {
             return Point2(x: h - p.y, y: p.x)
         }
     }
+
+    /// Inverse of `rotate`: window coordinates of `orientation` → portrait.
+    static func unrotate(_ p: Point2, from orientation: ScreenOrientation,
+                         portraitWidth w: Double, portraitHeight h: Double) -> Point2 {
+        switch orientation {
+        case .portrait:
+            return p
+        case .portraitUpsideDown:
+            return Point2(x: w - p.x, y: h - p.y)
+        case .landscapeRight:
+            // x = py, y = w − px  →  px = w − y, py = x
+            return Point2(x: w - p.y, y: p.x)
+        case .landscapeLeft:
+            // x = h − py, y = px  →  px = y, py = h − x
+            return Point2(x: p.y, y: h - p.x)
+        }
+    }
 }
 
 // MARK: - Screen geometry
@@ -163,6 +196,15 @@ nonisolated struct ScreenGeometry: Codable, Equatable, Sendable {
     /// Front camera optical centre in window points (may lie outside the window).
     var cameraPositionPt: Point2
     var orientation: ScreenOrientation
+    /// Camera mounting rotation applied to this screen (0/90/180/270°), or
+    /// nil when none is stored for it yet (then 0° is applied). Optional so
+    /// runs saved before it existed still decode.
+    var cameraMountingRotationDeg: Int? = nil
+    /// Where `cameraPositionPt` came from (nil in older runs).
+    var cameraPositionSource: CameraPositionSource? = nil
+
+    /// The mounting rotation actually applied to camera space.
+    var appliedMountingRotationDeg: Int { CameraMounting.normalized(cameraMountingRotationDeg ?? 0) }
 
     var center: Point2 { Point2(x: widthPt / 2, y: heightPt / 2) }
 

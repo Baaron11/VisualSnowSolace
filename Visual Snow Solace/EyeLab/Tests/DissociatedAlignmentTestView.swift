@@ -12,7 +12,11 @@
 // confirmation. A near block at 25 cm can follow the 40 cm block.
 //
 // Input is frozen (not just dimmed) whenever distance or head roll leave
-// the tight limits (±2 cm, |roll| ≤ 1°).
+// the limits (±2 cm, smoothed |roll| ≤ 4° with hysteresis; see
+// DistanceTiltLimits.dissociatedAlignment). Smaller rolls are corrected:
+// at confirmation the measured offset is rotated into head axes using the
+// smoothed roll (DissociatedAlignmentMath.rollCorrectedOffset); raw and
+// corrected values are stored, corrected values reported.
 
 import Observation
 import SwiftUI
@@ -64,6 +68,8 @@ final class DissociatedAlignmentRunner {
 
     /// Debounced guard state from `.distanceTiltGuard`.
     var guardViolated = false
+    /// Undebounced status with roll hysteresis, updated every sample.
+    private(set) var guardEvaluator = GuardEvaluator(limits: AlignmentBlock.far.limits)
 
     /// Centre of the drawing area in window points (set by the view).
     var canvasCenter = Point2(x: 0, y: 0)
@@ -96,9 +102,16 @@ final class DissociatedAlignmentRunner {
 
     var limits: DistanceTiltLimits { block.limits }
 
-    /// Raw (undebounced) status, so input freezes the moment the user leaves range.
+    /// Undebounced status (smoothed roll, hysteresis), so input freezes the
+    /// moment the user leaves range.
     var isInputFrozen: Bool {
-        guardViolated || limits.evaluate(session.latestSample) != .ok
+        guardViolated || guardEvaluator.status != .ok
+    }
+
+    /// Called for every new ARKit sample.
+    func onSample() {
+        if guardEvaluator.limits != limits { guardEvaluator.reset(limits: limits) }
+        guardEvaluator.update(session.latestSample)
     }
 
     var pointsPerMM: Double? {
@@ -205,12 +218,15 @@ final class DissociatedAlignmentRunner {
         }
         let trialSamples = session.recordedSamples.filter { $0.stimulus.trialIndex == globalTrialCounter }
         let roll = DissociatedAlignmentAnalysis.rollStatistics(trialSamples)
-        trials.append(AlignmentTrial(block: block, axis: axis, index: trialIndex, dotEye: dotEye,
-                                     startOffsetPt: startOffsetPt, finalOffsetPt: offsetPt,
-                                     pointsPerMM: ppmm, distanceCmAtConfirm: sample.distanceCm,
-                                     rollAtConfirmDeg: sample.headRollDeg,
-                                     rollMeanDeg: roll.mean, rollSDDeg: roll.sd,
-                                     durationS: Date().timeIntervalSince(trialStart)))
+        var trial = AlignmentTrial(block: block, axis: axis, index: trialIndex, dotEye: dotEye,
+                                   startOffsetPt: startOffsetPt, finalOffsetPt: offsetPt,
+                                   pointsPerMM: ppmm, distanceCmAtConfirm: sample.distanceCm,
+                                   rollAtConfirmDeg: sample.headRollDeg,
+                                   rollMeanDeg: roll.mean, rollSDDeg: roll.sd,
+                                   durationS: Date().timeIntervalSince(trialStart))
+        // Rotate the offset into head axes with the smoothed roll (≤ 4° here).
+        trial.applyRollCorrection(headRollDeg: sample.guardRollDeg)
+        trials.append(trial)
         globalTrialCounter += 1
 
         if trialIndex + 1 < Self.trialsPerAxis {
@@ -291,6 +307,7 @@ struct DissociatedAlignmentTestView: View {
         .navigationBarTitleDisplayMode(.inline)
         .eyeLabImmersive(isImmersive)
         .eyeLabTracking(session)
+        .onChange(of: session.latestSample?.frameTimestamp) { runner.onSample() }
         .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
         .onDisappear {
             runner.cancel()
@@ -307,6 +324,7 @@ struct DissociatedAlignmentTestView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 EyeLabResultCaveat()
+                ScreenSetupBanner()
                 Text(NSLocalizedString("eyeLab.align.intro.body", comment: "What the alignment test does"))
                 VStack(alignment: .leading, spacing: 10) {
                     EyeLabStepRow(number: 1, text: NSLocalizedString("eyeLab.align.intro.step1", comment: "Step 1"))
@@ -623,6 +641,11 @@ struct DissociatedAlignmentResultsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            if let raw = s.meanRawDiopters {
+                Text(String(format: NSLocalizedString("eyeLab.align.result.raw", comment: "Mean before roll correction, %+.1f Δ"), raw))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
         .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
@@ -635,6 +658,11 @@ struct DissociatedAlignmentResultsView: View {
             Spacer()
             Text(t.signedDiopters.map { String(format: "%+.1f Δ", $0) } ?? "–")
                 .font(.caption.monospacedDigit())
+            if t.rollUsedDeg != nil, let raw = t.rawSignedDiopters {
+                Text(String(format: NSLocalizedString("eyeLab.align.result.trialRaw", comment: "Uncorrected trial value, %+.1f Δ"), raw))
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
             Text(String(format: "%.1f cm", t.distanceCmAtConfirm))
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)

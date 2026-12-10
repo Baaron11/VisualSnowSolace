@@ -75,10 +75,11 @@ struct SensorAccuracyTestView: View {
     // MARK: Intro
 
     private var intro: some View {
-        let geometry = ScreenGeometryReader.current(calibrations: settings.eyeLabPointsPerMMByScreen)
+        let geometry = ScreenGeometryReader.current(setup: settings.eyeLabScreenSetup)
 
         return ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                ScreenSetupBanner()
                 Text(NSLocalizedString("eyeLab.sensor.intro.body", comment: "What the sensor accuracy test does"))
 
                 VStack(alignment: .leading, spacing: 10) {

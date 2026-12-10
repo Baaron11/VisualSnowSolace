@@ -22,6 +22,20 @@
 //   is the viewer's right (+x).
 // - The dot-eye's line of sight landing ABOVE the line-eye's means the
 //   dot-eye is higher: hyper of the dot-eye (= hypo of the other eye).
+//
+// Roll correction: eso/exo and hyper are defined relative to the head
+// (along / across the line between the eyes), but the offset is measured
+// in screen axes. With the head rolled by φ relative to the screen
+// (counter-clockwise positive in screen axes), the measured offset
+// (h, v) is rotated by −φ into head axes before converting to Δ:
+//
+//   h' =  h·cos φ + v·sin φ
+//   v' = −h·sin φ + v·cos φ
+//
+// EyeSample.headRollDeg is positive when the head tilts toward the user's
+// right shoulder, which is clockwise in screen axes, so φ = −headRollDeg.
+// The smoothed roll at confirmation is used. Raw and corrected values are
+// both stored per trial; corrected values are reported.
 
 import Foundation
 
@@ -102,6 +116,20 @@ nonisolated enum DissociatedAlignmentMath {
         return signedDiopters > 0 ? .right : .left
     }
 
+    /// Head roll relative to the screen, counter-clockwise positive in screen
+    /// axes (x = viewer's right, y = up), from an EyeSample head roll
+    /// (positive = head tilted toward the user's right shoulder).
+    static func screenRollDeg(headRollDeg: Double) -> Double { -headRollDeg }
+
+    /// Rotates a measured screen-axes offset (x = right, y = up) by −φ, where
+    /// φ is the head roll relative to the screen (counter-clockwise
+    /// positive), giving the offset in head axes.
+    static func rollCorrectedOffset(x: Double, y: Double, screenRollDeg phi: Double) -> (x: Double, y: Double) {
+        let r = EyeLabMath.radians(phi)
+        let c = cos(r), s = sin(r)
+        return (x * c + y * s, -x * s + y * c)
+    }
+
     /// Random starting offset for the dot, in points: 4–12 mm either side.
     static func randomStartOffset<G: RandomNumberGenerator>(pointsPerMM: Double, using rng: inout G) -> Double {
         let mm = Double.random(in: 4...12, using: &rng)
@@ -120,10 +148,8 @@ nonisolated enum AlignmentBlock: String, Codable, Sendable {
 
     var targetDistanceCm: Double { self == .far ? 40 : 25 }
 
-    /// ±2 cm, |roll| ≤ 1°.
-    var limits: DistanceTiltLimits {
-        DistanceTiltLimits(minCm: targetDistanceCm - 2, maxCm: targetDistanceCm + 2, maxRollDeg: 1)
-    }
+    /// ±2 cm, |roll| ≤ 4° (preset in DistanceTiltLimits).
+    var limits: DistanceTiltLimits { .dissociatedAlignment(targetCm: targetDistanceCm) }
 }
 
 nonisolated struct AlignmentTrial: Codable, Equatable, Sendable, Identifiable {
@@ -136,10 +162,17 @@ nonisolated struct AlignmentTrial: Codable, Equatable, Sendable, Identifiable {
     var finalOffsetPt: Double
     var pointsPerMM: Double
     var distanceCmAtConfirm: Double
+    /// Raw head roll of the confirming sample (EyeSample.headRollDeg).
     var rollAtConfirmDeg: Double
     var rollMeanDeg: Double?
     var rollSDDeg: Double?
     var durationS: Double
+    /// Smoothed head roll (EyeSample convention) used for the roll
+    /// correction; nil when no correction was applied.
+    var rollUsedDeg: Double? = nil
+    /// Offset after rotating into head axes (+x = right, +y = up), points.
+    var correctedOffsetXPt: Double? = nil
+    var correctedOffsetYPt: Double? = nil
 
     var id: String { "\(block.rawValue)-\(axis.rawValue)-\(index)" }
 
@@ -147,28 +180,68 @@ nonisolated struct AlignmentTrial: Codable, Equatable, Sendable, Identifiable {
         DissociatedAlignmentMath.offsetCm(points: finalOffsetPt, pointsPerMM: pointsPerMM)
     }
 
-    /// Signed Δ: horizontal positive = eso, vertical positive = right hyper.
+    /// The measured offset as a screen-axes vector (+x = right, +y = up).
+    var measuredOffset: (x: Double, y: Double) {
+        axis == .horizontal ? (finalOffsetPt, 0) : (0, finalOffsetPt)
+    }
+
+    /// Stores the roll-corrected offset for `headRollDeg` (smoothed head
+    /// roll at confirmation, EyeSample convention).
+    mutating func applyRollCorrection(headRollDeg: Double) {
+        guard headRollDeg.isFinite else { return }
+        let m = measuredOffset
+        let corrected = DissociatedAlignmentMath.rollCorrectedOffset(
+            x: m.x, y: m.y, screenRollDeg: DissociatedAlignmentMath.screenRollDeg(headRollDeg: headRollDeg))
+        rollUsedDeg = headRollDeg
+        correctedOffsetXPt = corrected.x
+        correctedOffsetYPt = corrected.y
+    }
+
+    private func horizontalDiopters(_ offsetRightPt: Double) -> Double? {
+        DissociatedAlignmentMath.signedHorizontalDiopters(
+            offsetRightPt: offsetRightPt, dotEye: dotEye, pointsPerMM: pointsPerMM,
+            distanceCm: distanceCmAtConfirm)
+    }
+
+    private func verticalDiopters(_ offsetUpPt: Double) -> Double? {
+        DissociatedAlignmentMath.signedVerticalDiopters(
+            offsetUpPt: offsetUpPt, dotEye: dotEye, pointsPerMM: pointsPerMM,
+            distanceCm: distanceCmAtConfirm)
+    }
+
+    /// Signed Δ from the uncorrected screen offset: horizontal positive =
+    /// eso, vertical positive = right hyper.
+    var rawSignedDiopters: Double? {
+        axis == .horizontal ? horizontalDiopters(finalOffsetPt) : verticalDiopters(finalOffsetPt)
+    }
+
+    /// Reported signed Δ along the trial's axis: roll-corrected when a
+    /// correction was applied, else raw.
     var signedDiopters: Double? {
-        switch axis {
-        case .horizontal:
-            return DissociatedAlignmentMath.signedHorizontalDiopters(
-                offsetRightPt: finalOffsetPt, dotEye: dotEye, pointsPerMM: pointsPerMM,
-                distanceCm: distanceCmAtConfirm)
-        case .vertical:
-            return DissociatedAlignmentMath.signedVerticalDiopters(
-                offsetUpPt: finalOffsetPt, dotEye: dotEye, pointsPerMM: pointsPerMM,
-                distanceCm: distanceCmAtConfirm)
-        }
+        guard let x = correctedOffsetXPt, let y = correctedOffsetYPt else { return rawSignedDiopters }
+        return axis == .horizontal ? horizontalDiopters(x) : verticalDiopters(y)
+    }
+
+    /// Roll-corrected Δ across the trial's axis (vertical for a horizontal
+    /// trial, horizontal for a vertical one). This only reflects the
+    /// rotation of the one measured component; the dot is never moved
+    /// along the other axis.
+    var crossAxisDiopters: Double? {
+        guard let x = correctedOffsetXPt, let y = correctedOffsetYPt else { return nil }
+        return axis == .horizontal ? verticalDiopters(y) : horizontalDiopters(x)
     }
 }
 
 nonisolated struct AlignmentAxisSummary: Equatable, Sendable {
     var block: AlignmentBlock
     var axis: AlignmentAxis
+    /// Roll-corrected mean / SD (reported).
     var meanDiopters: Double?
     var sdDiopters: Double?
     var trialCount: Int
     var meanRollDeg: Double?
+    /// Mean of the uncorrected values, for comparison.
+    var meanRawDiopters: Double? = nil
 
     var horizontalDeviation: HorizontalDeviation? {
         guard axis == .horizontal, let m = meanDiopters else { return nil }
@@ -190,7 +263,8 @@ nonisolated enum DissociatedAlignmentAnalysis {
                                     meanDiopters: EyeLabMath.mean(values),
                                     sdDiopters: EyeLabMath.standardDeviation(values),
                                     trialCount: values.count,
-                                    meanRollDeg: EyeLabMath.mean(selected.compactMap(\.rollMeanDeg)))
+                                    meanRollDeg: EyeLabMath.mean(selected.compactMap(\.rollMeanDeg)),
+                                    meanRawDiopters: EyeLabMath.mean(selected.compactMap(\.rawSignedDiopters)))
     }
 
     static func summaries(_ trials: [AlignmentTrial]) -> [AlignmentAxisSummary] {
@@ -204,8 +278,10 @@ nonisolated enum DissociatedAlignmentAnalysis {
         return result
     }
 
-    /// Metrics stored with the run. Keys: align.<block>.<h|v>.<mean|sd>,
-    /// align.<block>.<h|v>.trial<n>, align.<block>.roll.
+    /// Metrics stored with the run. Keys: align.<block>.<h|v>.<mean|sd>
+    /// (roll-corrected), align.<block>.<h|v>.mean.raw (uncorrected),
+    /// align.<block>.<h|v>.trial<n> (roll-corrected),
+    /// align.<block>.<h|v>.trial<n>.<raw|cross|roll>, align.<block>.roll.
     static func metrics(_ trials: [AlignmentTrial]) -> [EyeLabMetric] {
         var metrics: [EyeLabMetric] = []
         for s in summaries(trials) {
@@ -214,13 +290,26 @@ nonisolated enum DissociatedAlignmentAnalysis {
                 metrics.append(EyeLabMetric(key: "\(prefix).mean", value: m, unit: "Δ",
                                             isHeadline: s.block == .far))
             }
+            if let raw = s.meanRawDiopters {
+                metrics.append(EyeLabMetric(key: "\(prefix).mean.raw", value: raw, unit: "Δ"))
+            }
             if let sd = s.sdDiopters {
                 metrics.append(EyeLabMetric(key: "\(prefix).sd", value: sd, unit: "Δ"))
             }
             let trialsForAxis = trials.filter { $0.block == s.block && $0.axis == s.axis }
             for t in trialsForAxis {
+                let trialKey = "\(prefix).trial\(t.index + 1)"
                 if let d = t.signedDiopters {
-                    metrics.append(EyeLabMetric(key: "\(prefix).trial\(t.index + 1)", value: d, unit: "Δ"))
+                    metrics.append(EyeLabMetric(key: trialKey, value: d, unit: "Δ"))
+                }
+                if let raw = t.rawSignedDiopters {
+                    metrics.append(EyeLabMetric(key: "\(trialKey).raw", value: raw, unit: "Δ"))
+                }
+                if let cross = t.crossAxisDiopters {
+                    metrics.append(EyeLabMetric(key: "\(trialKey).cross", value: cross, unit: "Δ"))
+                }
+                if let roll = t.rollUsedDeg {
+                    metrics.append(EyeLabMetric(key: "\(trialKey).roll", value: roll, unit: "°"))
                 }
             }
         }

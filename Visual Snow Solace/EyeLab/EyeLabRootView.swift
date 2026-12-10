@@ -179,7 +179,7 @@ struct EyeLabMenuView: View {
     }
 
     var body: some View {
-        let geometry = ScreenGeometryReader.current(calibrations: settings.eyeLabPointsPerMMByScreen)
+        let geometry = ScreenGeometryReader.current(setup: settings.eyeLabScreenSetup)
 
         List {
             Section {
@@ -192,6 +192,12 @@ struct EyeLabMenuView: View {
             }
 
             Section {
+                NavigationLink(destination: ScreenSetupView()) {
+                    row(icon: "rotate.right",
+                        title: NSLocalizedString("eyeLab.menu.screenSetup", comment: "Screen setup row"),
+                        detail: geometry.map(EyeLabText.screenSetupSummary) ?? "–",
+                        warn: geometry.map { ScreenSetupStatus($0).needsAttention } ?? false)
+                }
                 NavigationLink(destination: PhysicalScaleCalibrationView()) {
                     row(icon: "creditcard",
                         title: NSLocalizedString("eyeLab.menu.scale", comment: "Physical scale calibration row"),

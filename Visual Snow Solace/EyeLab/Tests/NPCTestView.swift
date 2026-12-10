@@ -30,7 +30,8 @@ struct NPCTest: EyeLabTest {
     var requiredSetup: EyeLabSetupRequirements { [.faceTracking] }
     /// Distance changes throughout this test.
     var targetDistanceCm: Double? { nil }
-    var guardLimits: DistanceTiltLimits? { nil }
+    /// Roll only: the distance changes throughout this test.
+    var guardLimits: DistanceTiltLimits? { .npc }
 
     func makeView(context: EyeLabTestContext) -> AnyView {
         AnyView(NPCTestView(context: context))
@@ -67,6 +68,10 @@ final class NPCRunner {
     private(set) var saveError: String?
     private(set) var vergenceCurve: [NPCVergencePoint] = []
 
+    /// Roll-only guard (DistanceTiltLimits.npc) on the smoothed roll, with
+    /// hysteresis. Distance is not limited: it changes throughout the test.
+    private(set) var rollGuard = GuardEvaluator(limits: .npc)
+
     /// Live readouts.
     private(set) var currentDistanceCm: Double?
     private(set) var lastTrackedCm: Double?
@@ -93,6 +98,7 @@ final class NPCRunner {
 
     /// Called for every new ARKit sample.
     func onSample() {
+        rollGuard.update(session.latestSample)
         guard let s = session.latestSample else { return }
         if s.faceDetected && s.isTracked && s.distanceCm > 0 {
             currentDistanceCm = s.distanceCm
@@ -129,9 +135,12 @@ final class NPCRunner {
         stage = .ready
     }
 
+    /// Head roll over the NPC limit (smoothed, with hysteresis).
+    var isTilted: Bool { rollGuard.status == .tilted }
+
     var canStartRep: Bool {
         guard let s = session.latestSample else { return false }
-        return s.faceDetected && s.isTracked
+        return s.faceDetected && s.isTracked && !isTilted
     }
 
     func startRep() {
@@ -298,6 +307,7 @@ struct NPCTestView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 EyeLabResultCaveat()
+                ScreenSetupBanner()
                 Text(NSLocalizedString("eyeLab.npc.intro.body", comment: "What the NPC test does"))
                 VStack(alignment: .leading, spacing: 10) {
                     EyeLabStepRow(number: 1, text: NSLocalizedString("eyeLab.npc.intro.step1", comment: "Step 1"))
@@ -336,6 +346,7 @@ struct NPCTestView: View {
             Text(NSLocalizedString("eyeLab.npc.ready.instructions", comment: "Hold the phone at arm's length"))
                 .multilineTextAlignment(.center)
             distanceReadout
+            tiltWarning
             Spacer()
             Button {
                 runner.startRep()
@@ -385,6 +396,7 @@ struct NPCTestView: View {
                         .foregroundStyle(.gray)
                 }
                 distanceReadout
+                tiltWarning
                 PaceGauge(speed: runner.speedCmPerSec, tooFast: runner.isTooFast)
                 Spacer()
                 runningButtons
@@ -430,6 +442,19 @@ struct NPCTestView: View {
             }
             .buttonStyle(.borderedProminent)
             .tint(.green)
+        }
+    }
+
+    /// Shown while the smoothed head roll is over DistanceTiltLimits.npc.
+    @ViewBuilder
+    private var tiltWarning: some View {
+        if runner.isTilted, let roll = session.latestSample?.guardRollDeg {
+            Label(String(format: NSLocalizedString("eyeLab.npc.tilted", comment: "Head tilted warning, %1$.1f° roll, %2$.0f° limit"),
+                         roll, DistanceTiltLimits.npc.maxRollDeg),
+                  systemImage: "level")
+                .font(.caption)
+                .foregroundStyle(.orange)
+                .multilineTextAlignment(.center)
         }
     }
 
