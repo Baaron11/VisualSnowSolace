@@ -57,6 +57,9 @@ enum EyeLabTestRegistry {
     /// Every test shown in the Eye Lab menu, in display order.
     static let tests: [any EyeLabTest] = [
         SensorAccuracyTest(),
+        DissociatedAlignmentTest(),
+        NPCTest(),
+        SmoothPursuitTest(),
     ]
 
     static func test(id: String) -> (any EyeLabTest)? {
